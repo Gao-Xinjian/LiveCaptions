@@ -1,7 +1,7 @@
 """
 Replay a WAV file through the pipeline as if it were captured live, and report latency, load and error rate.
 
-    python tools/replay.py speech.wav --model ggml-large-v3-turbo-q5_0.bin --ref speech.txt --terms "term1 term2"
+    python tools/replay.py speech.wav --model ggml-large-v3-turbo-q5_0.bin --ref speech.txt --terms "synapse dendrite axon"
 """
 import argparse
 import os

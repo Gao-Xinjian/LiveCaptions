@@ -18,10 +18,10 @@ network can read the captions. Windows asks to let the app through its firewall 
 
 | Address | Content |
 |---|---|
-| `/` | the live caption page (font size, light/dark, follows the newest text) |
+| `/` | the live caption page (font size, light/dark, layout with translation, follows the newest text) |
 | `/events` | Server-Sent Events, see [below](#events) |
 | `/transcript.txt` | the final text of the current session |
-| `/transcript.json` | the same as JSON, with timed lines and the unfinished text |
+| `/transcript.json` | the same as JSON, with timed lines, their translations and the unfinished text |
 | `/api/state` | session state, number of connections, last event number |
 
 From another device, add `?code=<access code>` while the code is on.
@@ -33,7 +33,10 @@ From another device, add `?code=<access code>` while the code is on.
 | `snapshot` | everything so far |
 | `final` | newly final text; `\n` ends a line |
 | `partial` | the grey unfinished text, replacing the previous one (by default at most every 0.5 s) |
-| `line` | a finished line with its start and end in seconds |
+| `line` | a finished line with its id and its start and end in seconds |
+| `translation` | the translation of a finished line, by its id |
+| `tpartial` | the grey preview translation of the unfinished line, replacing the previous one |
+| `layout` | translation switched on or off, and the layout the page suggests |
 | `session` | started, paused, running or stopped |
 | `ping` | every 10 s while nothing happens: the session, the last event number and the length of the final text |
 

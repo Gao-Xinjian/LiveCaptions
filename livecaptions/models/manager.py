@@ -6,10 +6,13 @@ import urllib.request
 from dataclasses import dataclass
 
 from livecaptions.models.registry import load_registry
+from livecaptions.translate.base import detect_mt_format
 
 GGML_MAGIC = b'lmgg'  # 0x67676d6c little-endian, used by whisper.cpp and its Silero VAD files
 CT2_WEIGHTS = 'model.bin'
 TEN_LIB_NAMES = ('ten_vad.dll', 'libten_vad.dylib', 'libten_vad.so')
+ASR_FORMATS = ('whispercpp', 'fasterwhisper')
+MT_FORMATS = ('ct2mt', 'gguf')  # translation: CTranslate2 folder (NLLB, Opus-MT), llama.cpp file
 
 
 class DownloadCancelled(Exception):
@@ -19,7 +22,7 @@ class DownloadCancelled(Exception):
 @dataclass
 class InstalledModel:
     path: str
-    backend: str  # 'whispercpp', 'fasterwhisper' or 'vad'
+    backend: str  # 'whispercpp', 'fasterwhisper', 'vad', or a translation format: 'ct2mt', 'gguf'
     name: str
     size: int  # bytes on disk
 
@@ -29,8 +32,12 @@ def detect_format(path):
     Detect what a model file or folder is.
 
     Returns:
-        'whispercpp', 'vad', 'fasterwhisper', 'pt' (openai-whisper, not supported yet) or None
+        'whispercpp', 'vad', 'fasterwhisper', 'pt' (openai-whisper, not supported yet), a translation format
+        ('ct2mt', 'gguf') or None
     """
+    mt = detect_mt_format(path)
+    if mt is not None:  # before the faster-whisper check: CTranslate2 translation folders have a model.bin too
+        return mt
     if os.path.isdir(path):
         names = set(os.listdir(path))
         has_vocab = 'tokenizer.json' in names or any(n.startswith('vocabulary') for n in names)
@@ -73,7 +80,7 @@ def list_installed(models_dir):
             continue  # .cache of huggingface_hub
         path = os.path.join(models_dir, name)
         fmt = detect_format(path)
-        if fmt in ('whispercpp', 'fasterwhisper', 'vad'):
+        if fmt in ASR_FORMATS + MT_FORMATS + ('vad',):
             out.append(InstalledModel(path, fmt, name, get_size(path)))
     return out
 
@@ -141,14 +148,16 @@ def download(entry, models_dir, endpoint='', proxy='', on_progress=None, cancel_
     target = get_target_path(entry, models_dir)
     files = entry.files
     local_dir = models_dir
-    if not files:  # a whole repo (faster-whisper) goes into its own folder
-        files = [f for f in HfApi(endpoint=endpoint or None).list_repo_files(entry.repo)
+    revision = entry.commit or None  # third-party conversions are pinned, so a changed repo cannot break them
+    if not files:  # a whole repo (faster-whisper, CTranslate2 translation) goes into its own folder
+        files = [f for f in HfApi(endpoint=endpoint or None).list_repo_files(entry.repo, revision=revision)
                  if not f.startswith('.') and f.lower() != 'readme.md']
         local_dir = target
     for fn in files:
         if cancel_event is not None and cancel_event.is_set():
             raise DownloadCancelled()
-        hf_hub_download(entry.repo, fn, local_dir=local_dir, endpoint=endpoint or None, tqdm_class=tqdm_class)
+        hf_hub_download(entry.repo, fn, local_dir=local_dir, endpoint=endpoint or None, tqdm_class=tqdm_class,
+                        revision=revision)
     if detect_format(target) is None:
         raise RuntimeError(f'downloaded files in {target} are not a usable model')
     return target
@@ -195,5 +204,7 @@ def delete_model(path):
 
 
 def get_registry(backend=None):
-    """Return the registry entries, optionally of one backend."""
+    """Return the registry entries, optionally of one backend ('mt' = every translation model)."""
+    if backend == 'mt':
+        return [e for e in load_registry() if e.backend in MT_FORMATS]
     return [e for e in load_registry() if backend is None or e.backend == backend]

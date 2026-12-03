@@ -2,11 +2,13 @@
 Settings schema. Every option carries its UI metadata, so the settings window is generated from it.
 
 Metadata keys: label, tip, choices [(value, label)], lo/hi/step, unit, kind, advanced, backends, policies, live.
-kind: None (from the type), 'device', 'model', 'gpu', 'dir', 'file', 'lines', 'multi', 'color', 'font', 'hotkey',
-'lang', 'profile', 'hidden'. backends / policies: the backends or streaming policies an option applies to
+kind: None (from the type), 'device', 'model', 'mt_model', 'gpu', 'mt_gpu', 'dir', 'file', 'lines', 'multi', 'color',
+'font', 'hotkey', 'lang', 'profile', 'hidden'. backends / policies: the backends or streaming policies an option applies to
 (others grey it out). live: the option takes effect while captions run; otherwise on the next Start.
 """
 from dataclasses import dataclass, field, fields
+
+from livecaptions.translate.languages import TARGET_CHOICES
 
 CONFIG_VERSION = 1
 
@@ -30,6 +32,10 @@ SW = ('sliding_window',)
 LANGUAGES = [('auto', 'Auto detect'), ('en', 'English'), ('zh', 'Chinese'), ('de', 'German'), ('fr', 'French'),
              ('es', 'Spanish'), ('it', 'Italian'), ('ja', 'Japanese'), ('ko', 'Korean'), ('ru', 'Russian'),
              ('pt', 'Portuguese'), ('nl', 'Dutch')]
+
+LAYOUTS = [('both', 'Original and translation, line by line'), ('original', 'Original only'),
+           ('translation', 'Translation only'), ('columns', 'Two columns: original left, translation right'),
+           ('rows', 'Two panes: original above, translation below')]
 
 DEFAULT_BLACKLIST = [
     'Thanks for watching', 'Thank you for watching'
@@ -80,13 +86,16 @@ class ModelCfg:
     path: str = opt('', 'Model', kind='model',
                     tip='The speech recognition model: a ggml-*.bin file (whisper.cpp) or a CTranslate2 folder (faster-whisper).\n'
                         'Larger models are more accurate but slower and use more memory.')
+    mt_path: str = opt('', 'Translation model', kind='mt_model',
+                       tip='The translation model: a GGUF file (llama.cpp: TranslateGemma, Qwen3) or a CTranslate2 folder (NLLB-200, Opus-MT).\n'
+                           'Larger models translate better but are slower and use more memory. Translation is turned on in the Translation page.')
     models_dir: str = opt('', 'Models folder', kind='dir',
                           tip='Folder where models are downloaded to and listed from.\n'
                               'Changing it does not move existing files. Empty = default folder.')
     idle_unload_min: int = opt(3, 'Unload the model when idle for', lo=0, hi=240, unit='min',
                                tip='Removes the model from memory after captions have been stopped this long.\n'
                                    'Frees memory, but the next Start takes a few seconds longer. 0 = keep it loaded.')
-    
+
     hf_endpoint: str = opt('', 'Download server', advanced=True,
                            tip='Website that models are downloaded from.\n'
                                'A mirror such as https://hf-mirror.com may be faster. Empty = https://huggingface.co.')
@@ -441,7 +450,7 @@ class CaptionCfg:
                            'On: at the bottom of this window. Off: in a separate floating window.')
     scheme: str = opt('dark', 'Colours', live=True, choices=[('dark', 'White on black'), ('light', 'Black on white'), ('custom', 'Custom')],
                       tip='Colour set of the captions.\n'
-                          'Custom enables the three colour settings below.')
+                          'Custom enables the four colour settings below.')
     fg: str = opt('#FFFFFF', 'Text colour', kind='color', live=True,
                   tip='Colour of final text.\n'
                       'Used with custom colours only.')
@@ -451,6 +460,9 @@ class CaptionCfg:
     tentative_fg: str = opt('#9A9A9A', 'Unfinished text colour', kind='color', live=True,
                             tip='Colour of text that may still change.\n'
                                 'Used with custom colours only.')
+    trans_fg: str = opt('#FFE08A', 'Translation colour', kind='color', live=True,
+                        tip='Colour of the translated lines.\n'
+                            'Used with custom colours only.')
     bg_opacity: float = opt(0.65, 'Background opacity', lo=0.0, hi=1.0, step=0.05, decimals=2, live=True,
                             tip='How solid the caption background is.\n'
                                 '0 = fully transparent, 1 = solid.')
@@ -466,6 +478,12 @@ class CaptionCfg:
     max_lines: int = opt(3, 'Visible lines', lo=1, hi=30, live=True,
                          tip='Number of lines the floating caption window is sized for.\n'
                              'More shows more history but covers more of the screen.')
+    layout: str = opt('both', 'With translation', choices=LAYOUTS, live=True,
+                      tip='How the captions show the translation while it is on (Translation page).\n'
+                          'Line by line keeps each translation under its original; two columns or panes keep them apart.')
+    trans_size: int = opt(85, 'Translation text size', lo=40, hi=150, step=5, unit='%', live=True,
+                          tip='Size of the translated text, relative to the font size.\n'
+                              'Smaller keeps the original in front; larger makes the translation easier to read.')
     click_through: bool = opt(False, 'Click-through', live=True,
                               tip='Lets mouse clicks pass through the caption window to what is below.\n'
                                   'On: it cannot be dragged or resized. Turn off with the main window button, tray menu or hotkey.')
@@ -514,6 +532,9 @@ class ShareCfg:
     use_code: bool = opt(True, 'Local network needs the access code', live=True,
                          tip='Requires an access code from other devices; the links below include it.\n'
                              'Off: anyone on the network can read the captions. This computer never needs it.')
+    layout: str = opt('both', 'Page layout with translation', choices=LAYOUTS, live=True,
+                      tip='What the page shows first while translation is on.\n'
+                          'Each viewer can still switch the layout on the page.')
     code: str = opt('', kind='hidden')
 
     port: int = opt(8765, 'Port', lo=1024, hi=65535, live=True, advanced=True,
@@ -525,6 +546,50 @@ class ShareCfg:
     partial_interval_s: float = opt(0.5, 'Send unfinished text at most every', lo=0.1, hi=5.0, step=0.1, unit='s', decimals=1, advanced=True, live=True,
                                     tip='Shortest time between updates of the grey text on the page.\n'
                                         'Longer sends less data but the page lags more.')
+
+
+@dataclass
+class TranslateCfg:
+    enabled: bool = opt(False, 'Translate the captions', live=True,
+                        tip='Translates each finished line after recognition; the captions never wait for it.\n'
+                            'On: needs a translation model (Model page) and costs extra power and memory.')
+    target: str = opt('zh', 'Translate into', choices=TARGET_CHOICES, live=True,
+                      tip='The language of the translation.\n'
+                          'Lines already in this language stay as they are.')
+    device: str = opt('gpu', 'Device', choices=[('gpu', 'GPU'), ('cpu', 'CPU')],
+                      tip='The processor that runs the translation model.\n'
+                          'GPU is usually faster. CTranslate2 models (NLLB, Opus-MT) use only NVIDIA GPUs, otherwise the CPU.')
+    gpu_device: int = opt(0, 'GPU', kind='mt_gpu',
+                          tip='Which graphics card runs the translation model when the device is GPU.\n'
+                              'Discrete cards are usually faster; integrated ones usually use less power.')
+    threads: int = opt(4, 'CPU threads', lo=1, hi=64,
+                       tip='Number of CPU threads used for translation.\n'
+                           'More finishes sooner but wakes more cores. Never more than the logical cores are used.')
+    partial: bool = opt(False, 'Also translate the unfinished text', live=True,
+                        tip='Shows a grey preview translation of the line being spoken, replaced when the line is finished.\n'
+                            'On: the translation appears earlier, at the cost of one more translation per interval.')
+    prompt: str = opt('', 'Extra instructions', live=True,
+                      tip='Extra instructions for chat models such as Qwen3, e.g. "Use a formal style."\n'
+                          'TranslateGemma, NLLB and Opus-MT take none.')
+    use_terms: bool = opt(True, 'Give the terms to the model', live=True,
+                          tip='Gives the terms of the Terms page to chat models such as Qwen3.\n'
+                              'On: terms are translated more consistently; a long list makes each line a little slower.')
+
+    partial_interval_s: float = opt(2.0, 'Translate unfinished text at most every', lo=0.5, hi=30.0, step=0.5, unit='s', decimals=1, live=True, advanced=True,
+                                    tip='Shortest time between preview translations of the unfinished line.\n'
+                                        'Shorter is more up to date but uses more power.')
+    context_lines: int = opt(2, 'Earlier lines as context', lo=0, hi=10, live=True, advanced=True,
+                             tip='Earlier lines, with their translations, that chat models see as context.\n'
+                                 'More keeps names and terms consistent but makes each line slower.')
+    beam_size: int = opt(2, 'Beam size (CTranslate2)', lo=1, hi=8, live=True, advanced=True,
+                         tip='Number of candidate translations a CTranslate2 model keeps while writing.\n'
+                             '1 = fastest (greedy). Larger beams are slower and a little more accurate.')
+    ctx_tokens: int = opt(2048, 'Context size (llama.cpp)', lo=512, hi=32768, step=512, unit='tokens', advanced=True,
+                          tip='Most tokens a llama.cpp model holds at once: instructions, earlier lines and the translation.\n'
+                              'Larger fits more context but uses more memory.')
+    yield_to_asr: bool = opt(True, 'Pause while recognition runs (llama.cpp)', live=True, advanced=True,
+                             tip='Makes a llama.cpp translation wait between tokens while Whisper runs.\n'
+                                 'On: translation never delays the captions themselves. Off: translations may come sooner.')
 
 
 @dataclass
@@ -606,6 +671,7 @@ class Config:
     terms: TermsCfg = field(default_factory=TermsCfg)
     save: SaveCfg = field(default_factory=SaveCfg)
     caption: CaptionCfg = field(default_factory=CaptionCfg)
+    translate: TranslateCfg = field(default_factory=TranslateCfg)
     share: ShareCfg = field(default_factory=ShareCfg)
     monitor: MonitorCfg = field(default_factory=MonitorCfg)
     general: GeneralCfg = field(default_factory=GeneralCfg)

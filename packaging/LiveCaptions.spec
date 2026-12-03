@@ -32,15 +32,15 @@ excludes = ['tkinter', 'pytest', 'PyInstaller', 'PIL']   # Pillow: only optional
 # A Jupyter kernel in the build environment (e.g. installed by an editor) would come along through optional imports.
 excludes += ['IPython', 'ipykernel', 'jupyter_client', 'jupyter_core', 'jedi', 'parso', 'prompt_toolkit', 'zmq',
              'tornado', 'comm', 'debugpy', 'matplotlib_inline', 'traitlets']
-if opts.no_faster_whisper:
-    excludes += ['faster_whisper', 'ctranslate2', 'onnxruntime', 'av', 'tokenizers']
+if opts.no_faster_whisper:   # CTranslate2 goes too: then NLLB and Opus-MT cannot translate (GGUF models still can)
+    excludes += ['faster_whisper', 'ctranslate2', 'onnxruntime', 'av', 'tokenizers', 'sentencepiece']
 
 a = Analysis(
     [os.path.join(SPECPATH, 'launch.py')],
     pathex=[ROOT],
     binaries=[(lib_path, 'livecaptions/bin')],   # native.py looks in <bundle>/livecaptions/bin
     datas=datas,
-    hiddenimports=['livecaptions.ui.i18n.zh_CN'],
+    hiddenimports=['livecaptions.ui.i18n.zh_CN', 'livecaptions.translate.ct2', 'livecaptions.translate.llama'],
     excludes=excludes,
     noarchive=False,
 )

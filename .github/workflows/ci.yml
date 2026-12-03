@@ -32,7 +32,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install Python packages
-        run: python -m pip install -e ".[dev,chinese,audio-formats,faster-whisper]"
+        run: python -m pip install -e ".[dev,chinese,audio-formats,faster-whisper,translation]"
 
       - name: Build lc_native (whisper.cpp fetched at the pinned commit)
         run: python scripts/build_native.py --gpu ${{ matrix.gpu }} --portable

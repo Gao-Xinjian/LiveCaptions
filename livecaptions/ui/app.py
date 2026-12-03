@@ -1,4 +1,4 @@
-"""The controller: owns the settings, the pipeline, the windows, the tray and the hotkeys."""
+"""The controller: owns the settings, the pipeline, the translation, the windows, the tray and the hotkeys."""
 import dataclasses
 import errno
 import os
@@ -13,17 +13,22 @@ from livecaptions.config import store
 from livecaptions.config.schema import Config
 from livecaptions.forward.bus import CaptionBus
 from livecaptions.forward.server import ShareServer, make_code
+from livecaptions.output.session import TranslatedLine, TranslationWriter
 from livecaptions.pipeline import EngineHolder, Pipeline
 from livecaptions.power import apply_power_settings
 from livecaptions.stats.sampler import ResourceSampler
-from livecaptions.ui.caption_window import CaptionView, CaptionWindow
+from livecaptions.streaming.prompt import split_terms
+from livecaptions.translate.base import TranslatorHolder
+from livecaptions.translate.worker import TranslationWorker
+from livecaptions.ui.caption_window import CaptionPane, CaptionWindow
 from livecaptions.ui.first_run import FirstRunDialog, needs_first_run
 from livecaptions.ui.hotkeys import HotkeyManager
 from livecaptions.ui.i18n import install_language, tr
 from livecaptions.ui.settings_window import MainWindow
 from livecaptions.ui.tray import Tray
 
-CAPTION_REFIT = {'font_size', 'font_family', 'bold', 'line_spacing', 'max_lines'}
+CAPTION_REFIT = {'font_size', 'font_family', 'bold', 'line_spacing', 'max_lines', 'layout'}
+MAX_LINE_TIMES = 2000   # times of recent lines, for the translated transcripts
 
 
 class EventBridge(QObject):
@@ -52,8 +57,16 @@ class Controller(QObject):
         if native_ok:
             native.set_log_level(cfg.general.log_level)
         apply_power_settings(cfg.general)
+        # Translation: finished lines get ids; their translations come back from the worker thread.
+        self.tr_holder = TranslatorHolder()
+        self.worker = None
+        self.tr_writer = None
+        self.line_id = 0          # id of the last finished line (never reset, so old lines in the view stay apart)
+        self.line_times = {}      # line id -> (t0, t1, text)
+        self.open_line = ''       # final text of the unfinished line
+        self.tentative = ''
         # Windows.
-        self.view = CaptionView(cfg)
+        self.pane = CaptionPane(cfg)
         self.caption_win = CaptionWindow(cfg)
         self.caption_win.toggled_click_through.connect(lambda on: self.set_caption_opt('click_through', on))
         self.caption_win.toggled_on_top.connect(lambda on: self.set_caption_opt('on_top', on))
@@ -128,12 +141,13 @@ class Controller(QObject):
             self.main.sidebar.setCurrentRow(1)
             return
         store.save_config(self.cfg)
-        if self.view.document().characterCount() > 1:
-            self.view.add_committed('\n')
+        self.pane.add_separator()
+        self.open_line = self.tentative = ''
         self.sampler.reset_pipeline()
         self.main.monitor.wave.clear()
         self.pipeline = Pipeline(self.cfg, self.holder, self.bridge.emit, store.load_terms(self.cfg.terms.profile))
         self.pipeline.start()
+        self.start_translation()
         self.t_start = time.monotonic()
         if not self.cfg.caption.docked:
             self.caption_win.show()
@@ -161,15 +175,119 @@ class Controller(QObject):
 
     # Pipeline events.
 
+    # Translation.
+
+    def start_translation(self):
+        """Start the translation thread for this session, if translation is on and a model is chosen."""
+        tc = self.cfg.translate
+        if self.worker is not None or not (tc.enabled and self.is_running()):
+            return
+        if not self.cfg.model.mt_path:
+            self.main.set_status(tr('Translation is on, but no translation model is chosen (Model page).'))
+            return
+        self.worker = TranslationWorker(self.cfg, self.tr_holder, self.bridge.emit)
+        self._update_worker_terms(store.load_terms(self.cfg.terms.profile))
+        self.worker.start()
+        self.open_tr_writer()
+
+    def stop_translation(self, drop=False):
+        """End the translation thread: after the lines that wait (session end) or at once (switched off)."""
+        if self.worker is None:
+            return
+        if drop:
+            self.worker.stop()
+        else:
+            self.worker.finish()
+
+    def open_tr_writer(self):
+        if self.tr_writer is None and self.session_dir and self.cfg.translate.enabled:
+            self.tr_writer = TranslationWriter(self.session_dir, self.cfg.save, self.cfg.translate.target)
+
+    def close_tr_writer(self):
+        if self.tr_writer is not None:
+            self.tr_writer.close()
+            self.tr_writer = None
+
+    def get_source_lang(self):
+        """Return the language of the captions: English with Whisper's translate, else the detected or set one."""
+        rc = self.cfg.recog
+        eng = self.holder.engine
+        if rc.translate and eng is not None and eng.caps.can_translate:
+            return 'en'
+        lang = self.pipeline.language if self.pipeline is not None else ''
+        return lang or (rc.language if rc.language != 'auto' else '')
+
+    def on_lines(self, lines):
+        """Finished lines: give them ids, queue them for translation and forward them."""
+        ids = []
+        for line in lines:
+            self.line_id += 1
+            ids.append(self.line_id)
+            self.line_times[self.line_id] = (line.t0, line.t1, line.text)
+            if self.worker is not None:
+                self.worker.add_line(self.line_id, line.text, self.get_source_lang())
+        while len(self.line_times) > MAX_LINE_TIMES:
+            self.line_times.pop(next(iter(self.line_times)))
+        self.pane.end_lines(ids)
+        self.bus.send_lines(lines, ids)
+
+    def offer_preview(self):
+        """Give the unfinished line to the translation, for its grey preview."""
+        if self.worker is not None and self.cfg.translate.partial:
+            self.worker.set_partial(self.line_id + 1, self.open_line + self.tentative, self.get_source_lang())
+
+    def on_translation(self, d):
+        self.pane.set_translation(d['id'], d['text'], d['final'], d.get('same', False))
+        self.bus.send_translation(d['id'], d['text'], d['final'], d['tgt'])
+        times = self.line_times.get(d['id'])
+        if d['final'] and times is not None and d['text']:
+            self.open_tr_writer()
+            if self.tr_writer is not None:
+                self.tr_writer.write_line(TranslatedLine(d['text'], times[0], times[1], times[2]))
+
+    def on_tr_status(self, d):
+        state = d['state']
+        if state == 'loading':
+            self.main.set_status(tr('Loading the translation model…'))
+        elif state == 'ready':
+            self.main.set_status(tr('Translating with') + ' ' + d['text'])
+        elif state == 'error':
+            self.main.set_status(tr('Translation error:') + ' ' + d['text'])
+        elif state == 'skipped':
+            self.main.set_status(tr('Not translated:') + ' ' + d['text'])
+
+    def on_tr_done(self):
+        """The translation thread ended: the translated transcripts are complete once the session is over too."""
+        if self.worker is not None:
+            self.worker.join(1.0)
+            if not self.worker.is_alive():
+                self.worker = None
+        if self.worker is None and not self.is_running():
+            self.close_tr_writer()
+
+    # Pipeline events.
+
     def on_event(self, kind, payload):
         if kind == 'commit':
-            self.view.add_committed(payload)
+            self.pane.add_committed(payload)
             self.bus.send_final(payload, self.pipeline.audio_s if self.pipeline is not None else 0.0)
+            parts = payload.split('\n')
+            self.open_line = parts[-1] if len(parts) > 1 else self.open_line + payload
+            self.tentative = ''
+            self.offer_preview()
         elif kind == 'tentative':
-            self.view.set_tentative(payload)
+            self.pane.set_tentative(payload)
             self.bus.send_partial(payload)
+            self.tentative = payload
+            self.offer_preview()
         elif kind == 'lines':
-            self.bus.send_lines(payload)
+            self.on_lines(payload)
+        elif kind == 'translation':
+            self.on_translation(payload)
+        elif kind == 'tr_status':
+            self.on_tr_status(payload)
+        elif kind == 'tr_done':
+            self.on_tr_done()
         elif kind == 'level':
             self.main.monitor.add_progress(payload)
         elif kind == 'status':
@@ -184,6 +302,7 @@ class Controller(QObject):
             self.session_dir = payload['session']
             self.main.monitor.wave.set_source(self.pipeline.source)   # the waveform reads the capture directly
             self.bus.send_session('started', name=os.path.basename(payload['session']), engine=self.engine_desc)
+            self.open_tr_writer()
             src = tr('microphone') if self.cfg.audio.source == 'mic' else tr('system audio')
             self.main.set_status(tr('Listening to the') + f' {src} · {self.engine_desc}')
             self.main.update_translate_hint(payload['can_translate'])
@@ -200,10 +319,13 @@ class Controller(QObject):
             self.bus.send_session('stopped')
             self.last_session_dir = payload.get('session') or self.last_session_dir
             self.session_dir = ''
+            self.stop_translation()   # the lines that wait are still translated and saved
             if not self.main.status.text().startswith(tr('Error:')):
                 saved = payload.get('session')
                 self.main.set_status(tr('Stopped.') + (' ' + tr('Saved in') + ' ' + saved if saved else ''))
             self.pipeline.join(1.0)
+            if self.worker is None:
+                self.close_tr_writer()
             self._update_state()
 
     def _sample(self):
@@ -224,6 +346,9 @@ class Controller(QObject):
                 and time.monotonic() - self.holder.last_used > minutes * 60:
             self.holder.unload()
             self.main.set_status(tr('Model unloaded after being idle.'))
+        if minutes > 0 and self.worker is None and self.tr_holder.is_loaded() \
+                and time.monotonic() - self.tr_holder.last_used > minutes * 60:
+            self.tr_holder.unload()
 
     # Settings.
 
@@ -243,7 +368,9 @@ class Controller(QObject):
             else:
                 if name == 'scheme':
                     self.main.update_caption_rows()
-                self.view.apply_style()
+                if name == 'layout':
+                    self.pane.apply_layout()
+                self.pane.apply_style()
                 self.caption_win.frame.update()
                 if name in CAPTION_REFIT:
                     self.caption_win.fit_lines()
@@ -262,6 +389,18 @@ class Controller(QObject):
             self.main.update_backend()
         elif section == 'model' and name == 'path':
             self.main.update_translate_hint()
+        elif section == 'model' and name == 'mt_path':
+            self.main.update_translation_rows()
+        elif section == 'translate':
+            if name == 'enabled':
+                if self.cfg.translate.enabled:
+                    self.start_translation()
+                else:
+                    self.stop_translation(drop=True)
+                self.pane.apply_layout()
+                self.caption_win.fit_lines()
+                self.bus.send_layout(self.cfg.translate.enabled, self.cfg.share.layout)
+            self.main.update_translation_rows()
         elif section == 'audio' and name == 'source':
             self.main.refresh_devices()
             self.main.update_scope()
@@ -272,12 +411,15 @@ class Controller(QObject):
         elif section == 'terms':
             if self.is_running():
                 self.pipeline.set_terms(store.load_terms(self.cfg.terms.profile))
+            self._update_worker_terms(store.load_terms(self.cfg.terms.profile))
             self.main._update_token_count()
         elif section == 'share':
             if name == 'port':
                 self.share_timer.start()
             elif name in ('enabled', 'lan'):
                 self.apply_share()
+            elif name == 'layout':
+                self.bus.send_layout(self.cfg.translate.enabled, self.cfg.share.layout)
             elif hasattr(self.main, 'share_panel'):
                 self.main.share_panel.refresh()
         if self.is_running() and not self._is_live(section, name):
@@ -290,6 +432,11 @@ class Controller(QObject):
     def on_terms_changed(self, text):
         if self.is_running():
             self.pipeline.set_terms(text)
+        self._update_worker_terms(text)
+
+    def _update_worker_terms(self, text):
+        if self.worker is not None:
+            self.worker.set_terms(split_terms(text) if self.cfg.terms.use_terms else [])
 
     def replace_config(self, new_cfg):
         """Take over all values of new_cfg (import / reset); the running session keeps its non-live ones."""
@@ -300,7 +447,8 @@ class Controller(QObject):
         store.save_config(self.cfg)
         install_language(self.app, self.cfg.general.ui_lang)
         self.main.build_pages()
-        self.view.apply_style()
+        self.pane.apply_layout()
+        self.pane.apply_style()
         self.caption_win.apply_flags()
         self.apply_dock()
         self.register_hotkeys()
@@ -320,14 +468,14 @@ class Controller(QObject):
         """Put the caption view in the floating window or in the main window."""
         if self.cfg.caption.docked:
             self.caption_win.hide()
-            self.main.set_docked_view(self.view)
+            self.main.set_docked_view(self.pane)
         else:
             self.main.set_docked_view(None)
-            self.caption_win.set_view(self.view)
+            self.caption_win.set_pane(self.pane)
             self.caption_win.fit_lines()
             if self.is_running():
                 self.caption_win.show()
-        self.view.apply_style()
+        self.pane.apply_style()
 
     def apply_share(self):
         """Start, restart or stop the share server to match the settings."""
@@ -348,6 +496,7 @@ class Controller(QObject):
                                                                     if in_use else (e.strerror or str(e)))
             else:
                 self.bus.add(self.share)
+                self.bus.send_layout(self.cfg.translate.enabled, self.cfg.share.layout)
                 if self.is_running():   # the page starts from here; text from before is not resent
                     self.bus.send_session('paused' if self.is_paused() else 'running', engine=self.engine_desc)
         if hasattr(self.main, 'share_panel'):
@@ -399,6 +548,11 @@ class Controller(QObject):
         if self.is_running():
             self.pipeline.stop()
             self.pipeline.join(5.0)
+        if self.worker is not None:
+            self.worker.stop()
+            self.worker.join(3.0)
+        self.close_tr_writer()
+        self.tr_holder.unload()
         self.hotkeys.clear()
         self.bus.close()   # stops the share server
         self.share = None

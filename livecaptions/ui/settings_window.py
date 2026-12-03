@@ -13,6 +13,7 @@ from livecaptions.audio.devices import list_devices, supports_system_audio
 from livecaptions.config import store
 from livecaptions.engines.fasterwhisper import get_cuda_count
 from livecaptions.streaming.prompt import split_terms, terms2line
+from livecaptions.translate.base import detect_mt_format
 from livecaptions.ui.forms import SectionForm, allow_shrink
 from livecaptions.ui.i18n import tr
 from livecaptions.ui.model_widgets import ModelPicker
@@ -29,6 +30,7 @@ PAGES = [
     ('VAD', [('vad', '')]),
     ('Filters', [('filters', '')]),
     ('Terms', [('terms', '')]),
+    ('Translation', [('translate', '')]),
     ('Saving', [('save', '')]),
     ('Captions', [('caption', '')]),
     ('Sharing', [('share', '')]),
@@ -153,7 +155,8 @@ class MainWindow(QMainWindow):
         self.forms = {}
         self.pickers = {}
         special = {'device': self._make_device_picker, 'model': self._make_model_picker, 'gpu': self._make_gpu_picker,
-                   'profile': self._make_profile_picker}
+                   'profile': self._make_profile_picker, 'mt_model': self._make_mt_model_picker,
+                   'mt_gpu': self._make_mt_gpu_picker}
         for title, sections in PAGES:
             page = QWidget()
             lay = QVBoxLayout(page)
@@ -164,6 +167,10 @@ class MainWindow(QMainWindow):
                 lay.addWidget(form)
             if title == 'Terms':
                 lay.addWidget(self._build_terms_editor(), 1)
+            if title == 'Translation':
+                self.tr_info = QLabel()
+                self.tr_info.setWordWrap(True)
+                lay.addWidget(self.tr_info)
             if title == 'Sharing':
                 self.share_panel = SharePanel(self.ctl)
                 lay.addWidget(self.share_panel)
@@ -194,6 +201,7 @@ class MainWindow(QMainWindow):
         self.sidebar.setCurrentRow(min(current, self.sidebar.count() - 1))
         self.stack.setCurrentIndex(self.sidebar.currentRow())
         self.update_backend()
+        self.update_translation_rows()
 
     def update_page_width(self):
         """Keep the page area as wide as the widest page needs, so no page is cut off on the right."""
@@ -244,7 +252,7 @@ class MainWindow(QMainWindow):
         """Enable the colour pickers only for the custom colour scheme."""
         form = self.forms.get('caption')
         if form is not None:
-            for name in ('fg', 'bg', 'tentative_fg'):
+            for name in ('fg', 'bg', 'tentative_fg', 'trans_fg'):
                 form.set_row_enabled(name, self.cfg.caption.scheme == 'custom')
 
     def update_translate_hint(self, can_translate=None):
@@ -295,6 +303,80 @@ class MainWindow(QMainWindow):
         picker.changed.connect(lambda _: form.changed.emit('model', 'path'))
         self.pickers['model'] = picker
         return picker
+
+    def _make_mt_model_picker(self, form, f, value):
+        picker = ModelPicker(self.cfg, 'mt')
+        picker.changed.connect(lambda _: form.changed.emit('model', 'mt_path'))
+        self.pickers['mt_model'] = picker
+        return picker
+
+    def _make_mt_gpu_picker(self, form, f, value):
+        combo = allow_shrink(QComboBox())
+        self.pickers['mt_gpu'] = combo
+
+        def pick(idx):
+            if idx >= 0 and combo.itemData(idx) is not None and combo.itemData(idx) != self.cfg.translate.gpu_device:
+                self.cfg.translate.gpu_device = int(combo.itemData(idx))
+                form.changed.emit('translate', 'gpu_device')
+
+        combo.currentIndexChanged.connect(pick)
+        return combo
+
+    def refresh_mt_gpus(self, fmt):
+        """List the GPUs the translation model can use: whisper.cpp's for llama.cpp, CUDA for CTranslate2."""
+        combo = self.pickers.get('mt_gpu')
+        if combo is None:
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        if fmt == 'ct2mt':
+            gpus = [(i, f'CUDA {i}', 'discrete') for i in range(get_cuda_count())]
+        else:
+            gpus = native.list_gpus() if native.is_available() else []
+        for i, desc, kind in gpus:
+            combo.addItem(f'{desc}  ({tr(kind)})', i)
+        if not gpus:
+            combo.addItem(tr('No GPU found: the CPU is used'), None)
+        combo.setCurrentIndex(max(0, combo.findData(self.cfg.translate.gpu_device)))
+        combo.blockSignals(False)
+
+    def update_translation_rows(self):
+        """Enable the translation options the chosen model uses and say which engine runs it."""
+        path = self.cfg.model.mt_path
+        fmt = detect_mt_format(path) if path else None
+        self.refresh_mt_gpus(fmt)
+        if 'mt_model' in self.pickers:
+            self.pickers['mt_model'].refresh()
+        form = self.forms.get('translate')
+        if form is None:
+            return
+        name = os.path.basename(os.path.normpath(path)).lower() if path else ''
+        chat = fmt == 'gguf' and 'translategemma' not in name
+        form.set_row_enabled('gpu_device', self.cfg.translate.device == 'gpu')
+        for row in ('prompt', 'use_terms', 'context_lines'):
+            form.set_row_enabled(row, chat)
+        form.set_row_enabled('beam_size', fmt == 'ct2mt')
+        for row in ('ctx_tokens', 'yield_to_asr'):
+            form.set_row_enabled(row, fmt == 'gguf')
+        form.set_row_enabled('partial_interval_s', self.cfg.translate.partial)
+        if getattr(self, 'tr_info', None) is None:
+            return
+        if not path:
+            text = tr('Choose a translation model on the Model page (Download… lists TranslateGemma, Qwen3, NLLB-200 '
+                      'and Opus-MT).')
+        elif fmt is None:
+            text = tr('Not a translation model this app can read:') + ' ' + path
+        elif fmt == 'gguf' and not native.has_llm():
+            text = tr('This build of lc_native has no llama.cpp: GGUF models cannot run. Rebuild it with '
+                      'scripts/build_native.py.')
+        else:
+            engine = 'llama.cpp' if fmt == 'gguf' else 'CTranslate2'
+            text = tr('Model:') + f' {os.path.basename(os.path.normpath(path))} ({engine}).'
+            if fmt == 'ct2mt' and self.cfg.translate.device == 'gpu' and not get_cuda_count():
+                text += ' ' + tr('CTranslate2 uses the GPU only with NVIDIA CUDA: here it runs on the CPU.')
+            if 'opus-mt' in name:
+                text += ' ' + tr('Opus-MT translates one language pair only, as in its name.')
+        self.tr_info.setText(text)
 
     def _make_gpu_picker(self, form, f, value):
         combo = allow_shrink(QComboBox())
@@ -379,9 +461,10 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_terms_editor(self):
-        box = QGroupBox(tr('Terms of this profile (separated by spaces, commas or 、)'))
+        box = QGroupBox(tr('Terms of this profile (separated by spaces or commas)'))
         lay = QVBoxLayout(box)
         self.terms_edit = QPlainTextEdit()
+        self.terms_edit.setPlaceholderText(tr('e.g. hippocampus, dendrite, synapse'))
         self.terms_edit.textChanged.connect(self._terms_timer.start)
         self.terms_count = QLabel()
         lay.addWidget(self.terms_edit, 1)
@@ -461,7 +544,7 @@ class MainWindow(QMainWindow):
     # Docked captions.
 
     def set_docked_view(self, view):
-        """Show the caption view inside this window (view) or not (None)."""
+        """Show the caption pane inside this window (view) or not (None)."""
         if view is not None:
             self.dock_lay.addWidget(view)
             view.show()

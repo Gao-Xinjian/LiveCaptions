@@ -53,7 +53,7 @@ def check_native():
     from livecaptions import native
     lib = native.load_lib()   # also checks the struct layouts
     gpus = ', '.join(name for _, name, _ in native.list_gpus()) or 'none'
-    return f'version {lib.lc_version()}, GPUs: {gpus}'
+    return f'version {lib.lc_version()}, llama.cpp {"in" if native.has_llm() else "not in"} the build, GPUs: {gpus}'
 
 
 def check_faster_whisper():
@@ -65,6 +65,43 @@ def check_faster_whisper():
             return 'not included'
         raise
     return f'faster-whisper {getattr(faster_whisper, "__version__", "?")}, CTranslate2 {ctranslate2.__version__}'
+
+
+def check_translation_libs():
+    """Check that the CTranslate2 translation models can run: CTranslate2 and SentencePiece import."""
+    try:
+        import ctranslate2
+        import sentencepiece
+    except ModuleNotFoundError as e:
+        if e.name in ('ctranslate2', 'sentencepiece'):
+            return f'NLLB / Opus-MT not available ({e.name} is not included)'
+        raise
+    return f'CTranslate2 {ctranslate2.__version__}, SentencePiece {sentencepiece.__version__}'
+
+
+def check_translation(model, cpu):
+    """Translate two English lines into Chinese with a translation model."""
+    from livecaptions.config.schema import Config
+    from livecaptions.translate.base import TranslateRequest, TranslatorHolder
+    cfg = Config()
+    tc = cfg.translate
+    tc.device = 'cpu' if cpu else tc.device
+    holder = TranslatorHolder()
+    t0 = time.perf_counter()
+    translator = holder.get(model, tc)
+    t_load = time.perf_counter() - t0
+    out, history = [], []
+    t0 = time.perf_counter()
+    for line in ('And so, my fellow Americans,', 'ask not what your country can do for you.'):
+        req = TranslateRequest(text=line, src='en', tgt='zh', history=list(history))
+        text = translator.translate(req, tc)
+        history.append((line, text))
+        out.append(text)
+    t_run = time.perf_counter() - t0
+    holder.unload()
+    if not all(out):
+        raise RuntimeError(f'empty translation: {out}')
+    return f'{translator.describe()}, load {t_load:.1f} s, 2 lines in {t_run:.1f} s: {" / ".join(out)}'
 
 
 def check_data():
@@ -148,6 +185,8 @@ def run_self_check(argv):
     parser.add_argument('--model', default='', help='ggml file or CTranslate2 folder to transcribe with (default: none)')
     parser.add_argument('--wav', default='', help='WAV file to transcribe, first 30 s (default: none)')
     parser.add_argument('--cpu', action='store_true', help='transcribe on the CPU (default: the settings default)')
+    parser.add_argument('--mt-model', default='',
+                        help='GGUF file or CTranslate2 folder to translate two lines with (default: none)')
     parser.add_argument('--ui', action='store_true', help='also build the windows; offscreen with QT_QPA_PLATFORM=offscreen (default: off)')
     parser.add_argument('--report', default='', help='also write the report to this file; packaged Windows builds have no console (default: none)')
     parser.add_argument('--timeout', type=float, default=0,
@@ -162,9 +201,13 @@ def run_self_check(argv):
                          f'{"packaged" if getattr(sys, "frozen", False) else "from source"}')
     rep.run('lc_native', check_native)
     rep.run('faster-whisper', check_faster_whisper)
+    rep.run('translation libraries', check_translation_libs)
     rep.run('data', check_data)
     if args.model and args.wav:
         rep.run(f'transcribe {os.path.basename(os.path.normpath(args.model))}', lambda: check_transcription(args.model, args.wav, args.cpu))
+    if args.mt_model:
+        rep.run(f'translate {os.path.basename(os.path.normpath(args.mt_model))}',
+                lambda: check_translation(args.mt_model, args.cpu))
     if args.ui:
         rep.run('windows', lambda: check_ui(rep.write))
     rep.add('result', rep.failed == 0, f'{rep.failed} failed')

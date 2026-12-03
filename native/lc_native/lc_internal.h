@@ -75,6 +75,8 @@ __attribute__((format(printf, 2, 3)))
 #endif
 void LcLog(int level, const char * fmt, ...);
 
+extern std::atomic<int> g_lc_asr_busy;   // recognition runs (lc_llm.cpp): translation waits on it
+
 // Appends frames of 16 kHz float audio with `step` interleaved channels, taking channel `pick` of each frame.
 inline void LcPushSamples(lc_audio * a, const float * in, uint64_t frames, int step, int pick) {
     if (!in || frames == 0) return;

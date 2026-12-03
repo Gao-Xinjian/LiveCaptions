@@ -3,6 +3,7 @@ import time
 
 import numpy as np
 
+from livecaptions import native
 from livecaptions.engines.base import (ASREngine, EngineCaps, Piece, Segment, TranscribeResult, get_threads,
                                        guess_can_translate)
 
@@ -64,19 +65,23 @@ class FasterWhisperEngine(ASREngine):
         if rc.temperature_inc > 0:
             temps = list(np.arange(rc.temperature, 1.0 + 1e-6, rc.temperature_inc))
         t_start = time.perf_counter()
-        segs, info = self.model.transcribe(
-            np.asarray(audio, dtype=np.float32), language=language, task=task, beam_size=rc.beam_size, best_of=rc.best_of,
-            patience=rc.patience, length_penalty=1.0 if rc.length_penalty < 0 else rc.length_penalty, temperature=temps,
-            compression_ratio_threshold=rc.entropy_thold, log_prob_threshold=rc.logprob_thold,
-            no_speech_threshold=rc.no_speech_thold, condition_on_previous_text=False,
-            initial_prompt=list(prompt_tokens) or None, suppress_blank=rc.suppress_blank, word_timestamps=True,
-            vad_filter=False, max_initial_timestamp=rc.max_initial_ts, hotwords=hotwords or None)
-        segments = []
-        for s in segs:  # the generator runs the decoder
-            seg = Segment(s.start, s.end, no_speech_prob=s.no_speech_prob, avg_logprob=s.avg_logprob)
-            for w in s.words or []:
-                seg.pieces.append(Piece(w.word.encode('utf-8'), w.start, w.end, w.probability))
-            if not seg.pieces and s.text:
-                seg.pieces.append(Piece(s.text.encode('utf-8'), s.start, s.end))
-            segments.append(seg)
-        return TranscribeResult(segments, info.language or (language or ''), time.perf_counter() - t_start)
+        native.set_asr_busy(1)   # a llama.cpp translation on the same GPU waits for this run
+        try:
+            segs, info = self.model.transcribe(
+                np.asarray(audio, dtype=np.float32), language=language, task=task, beam_size=rc.beam_size, best_of=rc.best_of,
+                patience=rc.patience, length_penalty=1.0 if rc.length_penalty < 0 else rc.length_penalty, temperature=temps,
+                compression_ratio_threshold=rc.entropy_thold, log_prob_threshold=rc.logprob_thold,
+                no_speech_threshold=rc.no_speech_thold, condition_on_previous_text=False,
+                initial_prompt=list(prompt_tokens) or None, suppress_blank=rc.suppress_blank, word_timestamps=True,
+                vad_filter=False, max_initial_timestamp=rc.max_initial_ts, hotwords=hotwords or None)
+            segments = []
+            for s in segs:  # the generator runs the decoder
+                seg = Segment(s.start, s.end, no_speech_prob=s.no_speech_prob, avg_logprob=s.avg_logprob)
+                for w in s.words or []:
+                    seg.pieces.append(Piece(w.word.encode('utf-8'), w.start, w.end, w.probability))
+                if not seg.pieces and s.text:
+                    seg.pieces.append(Piece(s.text.encode('utf-8'), s.start, s.end))
+                segments.append(seg)
+            return TranscribeResult(segments, info.language or (language or ''), time.perf_counter() - t_start)
+        finally:
+            native.set_asr_busy(-1)

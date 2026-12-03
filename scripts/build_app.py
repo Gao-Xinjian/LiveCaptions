@@ -95,6 +95,31 @@ def find_whisper_src():
     return ''
 
 
+def get_cmake_cache_value(name):
+    """Return a variable of lc_native's CMake cache (build/CMakeCache.txt), or '' if it is not set."""
+    cache = os.path.join(ROOT, 'build', 'CMakeCache.txt')
+    if not os.path.exists(cache):
+        return ''
+    with open(cache, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            if line.startswith(name + ':'):  # NAME:TYPE=value
+                return line.split('=', 1)[1].strip()
+    return ''
+
+
+def find_llama_src():
+    """Return the llama.cpp source folder used for lc_native ('' if lc_native was built without it)."""
+    if get_cmake_cache_value('LC_LLAMA').upper() == 'OFF':
+        return ''
+    cands = (get_cmake_cache_value('LLAMA_DIR'),  # build_native.py --llama-dir, or the sibling checkout
+             os.path.join(ROOT, 'build', '_deps', 'llama-src'),  # fetched by CMake
+             os.path.join(ROOT, '..', 'llama.cpp'))
+    for cand in cands:
+        if cand and os.path.exists(os.path.join(cand, 'LICENSE')):
+            return os.path.abspath(cand)
+    return ''
+
+
 def write_licenses(out_dir, extras):
     """Copy the licence texts of everything in the package into out_dir, with an index file."""
     shutil.rmtree(out_dir, ignore_errors=True)
@@ -118,6 +143,11 @@ def write_licenses(out_dir, extras):
                   'miniaudio (in lc_native) - public domain or MIT-0 - miniaudio/']
     else:
         print('warning: whisper.cpp sources not found; its licence is missing from the package')
+    llama = find_llama_src()
+    if llama:   # translation with GGUF chat models
+        os.makedirs(os.path.join(out_dir, 'llama.cpp'))
+        shutil.copy2(os.path.join(llama, 'LICENSE'), os.path.join(out_dir, 'llama.cpp', 'LICENSE'))
+        lines.append('llama.cpp (in lc_native) - MIT - llama.cpp/')
     # Python itself; its licence also covers what it bundles (OpenSSL, libffi, zlib, ...).
     py_license = find_python_license()
     if py_license:
@@ -146,7 +176,7 @@ def write_licenses(out_dir, extras):
 
 
 def get_zip_name():
-    """Return the zip name, e.g. LiveCaptions-1.0-windows-x64.zip."""
+    """Return the zip name, e.g. LiveCaptions-2.0-windows-x64.zip."""
     system = {'win32': 'windows', 'darwin': 'macos'}.get(sys.platform, sys.platform)
     arch = {'amd64': 'x64', 'x86_64': 'x64', 'aarch64': 'arm64'}.get(platform.machine().lower(), platform.machine().lower())
     return f'{APP_NAME}-{__version__}-{system}-{arch}.zip'
@@ -162,7 +192,7 @@ def main():
 
     pkg_dir = os.path.join(ROOT, 'build', 'pkg')
     os.makedirs(pkg_dir, exist_ok=True)
-    extras = ['chinese', 'audio-formats'] + ([] if args.no_faster_whisper else ['faster-whisper'])
+    extras = ['chinese', 'audio-formats'] + ([] if args.no_faster_whisper else ['faster-whisper', 'translation'])
     icon = os.path.join(pkg_dir, 'icon.png')
     make_icon_png(icon)
     licenses = os.path.join(pkg_dir, 'licenses')

@@ -66,7 +66,10 @@ class JsonlWriter(TextWriter):
     encoding = 'utf-8'
 
     def format_line(self, line):
-        return json.dumps({'t0': round(line.t0, 3), 't1': round(line.t1, 3), 'text': line.text}, ensure_ascii=False) + '\n'
+        rec = {'t0': round(line.t0, 3), 't1': round(line.t1, 3), 'text': line.text}
+        if getattr(line, 'source', None) is not None:   # a translated line also keeps its original
+            rec['source'] = line.source
+        return json.dumps(rec, ensure_ascii=False) + '\n'
 
 
 class MarkdownWriter(TextWriter):

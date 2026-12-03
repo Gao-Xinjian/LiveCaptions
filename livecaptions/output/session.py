@@ -1,8 +1,9 @@
-"""One recording session: a folder with the audio, the transcripts and a settings snapshot."""
+"""One recording session: a folder with the audio, the transcripts, their translation and a settings snapshot."""
 import json
 import os
 import shutil
 import time
+from dataclasses import dataclass
 from datetime import datetime
 
 from livecaptions import SAMPLE_RATE
@@ -84,3 +85,34 @@ class SessionWriter:
         self.meta['lines'] = self.n_lines
         self._write_meta()
         return self.dir
+
+
+@dataclass
+class TranslatedLine:
+    text: str     # the translation
+    t0: float     # the times of the original line
+    t1: float
+    source: str   # the original line
+
+
+class TranslationWriter:
+    """The translated transcripts of a session: transcript.<language>.<format> next to the originals."""
+
+    def __init__(self, session_dir, save_cfg, lang):
+        base = os.path.join(session_dir, f'transcript.{lang}')
+        self.texts = [WRITERS[f](base) for f in save_cfg.formats if f in WRITERS] if save_cfg.save_text else []
+        self.flush_s = save_cfg.flush_s
+        self._last_flush = time.monotonic()
+
+    def write_line(self, line):
+        for w in self.texts:
+            w.write_line(line)
+        if time.monotonic() - self._last_flush >= self.flush_s:
+            self._last_flush = time.monotonic()
+            for w in self.texts:
+                w.flush()
+
+    def close(self):
+        for w in self.texts:
+            w.close()
+        self.texts = []

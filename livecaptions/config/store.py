@@ -12,7 +12,7 @@ from livecaptions import APP_NAME
 from livecaptions.config.schema import CONFIG_VERSION, Config
 
 
-PATH_KINDS = ('dir', 'file', 'model')  # option kinds that hold a path
+PATH_KINDS = ('dir', 'file', 'model', 'mt_model')  # option kinds that hold a path
 
 
 def normalize_path(path):

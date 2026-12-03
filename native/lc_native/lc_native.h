@@ -82,6 +82,7 @@ typedef struct lc_gpu_info {
 typedef struct lc_audio   lc_audio;
 typedef struct lc_whisper lc_whisper;
 typedef struct lc_vad     lc_vad;
+typedef struct lc_llm     lc_llm;
 
 // General
 LC_API int32_t      lc_version(void);
@@ -134,6 +135,23 @@ LC_API int32_t  lc_vad_window(lc_vad *v);   // samples per probability (512 at 1
 LC_API int32_t  lc_vad_process(lc_vad *v, const float *samples, int32_t n, float *probs, int32_t max_probs);   // n: whole windows
 LC_API void     lc_vad_reset(lc_vad *v);
 LC_API void     lc_vad_free(lc_vad *v);
+
+// llama.cpp chat models (translation). Without llama.cpp in the build, lc_llm_available() is 0 and loading fails.
+// One generation at a time per model; the prompt's start shared with the previous prompt is not computed again.
+LC_API int32_t  lc_llm_available(void);
+LC_API lc_llm * lc_llm_load(const char *path_utf8, int32_t use_gpu, int32_t gpu_device, int32_t n_ctx, int32_t n_threads, char *err, int32_t err_len);
+LC_API void     lc_llm_free(lc_llm *m);
+// Greedy continuation of a prompt (special tokens written as text are parsed). flags: 1 = stop at a line break after
+// some text, 2 = wait between tokens while recognition runs. Returns the bytes written to out, or < 0: -1 the prompt
+// does not fit the context, -2 failed, -3 aborted, < -3: out is too small (-(needed) - 1).
+LC_API int32_t  lc_llm_generate(lc_llm *m, const char *prompt_utf8, int32_t max_tokens, int32_t flags, char *out, int32_t out_len);
+LC_API void     lc_llm_abort(lc_llm *m, int32_t flag);   // 1 = stop the running generation as soon as possible
+LC_API int32_t  lc_llm_n_ctx(lc_llm *m);
+LC_API int32_t  lc_llm_count_tokens(lc_llm *m, const char *text_utf8);
+LC_API int32_t  lc_llm_meta(lc_llm *m, const char *key, char *out, int32_t out_len);   // GGUF metadata as text, < 0 if missing
+// The model's chat template applied to n messages plus the assistant's start; 0 = unknown template, < 0: -(needed) - 1
+LC_API int32_t  lc_llm_chat(lc_llm *m, int32_t n, const char **roles, const char **contents, char *out, int32_t out_len);
+LC_API void     lc_asr_busy(int32_t delta);   // +1 / -1 around recognition outside lc_whisper_full (faster-whisper)
 
 #ifdef __cplusplus
 }

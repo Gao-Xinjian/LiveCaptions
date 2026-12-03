@@ -60,7 +60,7 @@ def is_too_dense(units, seconds, filter_cfg):
 
 
 def is_terms_only(units, term_keys):
-    """Return whether units spell nothing but course terms."""
+    """Return whether units spell nothing but course terms, e.g. "Synapse."."""
     text = ''.join(u.key for u in units)
     if not text or not term_keys:
         return False

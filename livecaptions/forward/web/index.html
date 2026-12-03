@@ -6,40 +6,62 @@
 <title>LiveCaptions</title>
 <style>
   /* The colours live on <html>, which also paints the area below short text and the scroll bars. */
-  :root { --bg: #111; --fg: #f2f2f2; --grey: #8a8a8a; --bar: #1c1c1c; --line: #333; --accent: #6484C3; color-scheme: dark; }
-  :root.light { --bg: #fafafa; --fg: #111; --grey: #8a8a8a; --bar: #ececec; --line: #d4d4d4; color-scheme: light; }
+  :root { --bg: #111; --fg: #f2f2f2; --grey: #8a8a8a; --bar: #1c1c1c; --line: #333; --accent: #6484C3; --trans: #ffe08a; color-scheme: dark; }
+  :root.light { --bg: #fafafa; --fg: #111; --grey: #8a8a8a; --bar: #ececec; --line: #d4d4d4; --trans: #1e4fa0; color-scheme: light; }
   html, body { margin: 0; background: var(--bg); color: var(--fg);
     font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
-  header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 8px 16px;
+  header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 8px 16px;
     background: var(--bar); border-bottom: 1px solid var(--line); font-size: 14px; }
   #dot { width: 10px; height: 10px; border-radius: 50%; background: var(--grey); flex: none; }
   #dot.live { background: #3cb371; }
   #dot.off { background: #d9534f; }
   #state { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line);
+  button, select { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line);
     border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  select option { background: var(--bar); }
   main { max-width: 60em; margin: 0 auto; padding: 16px 16px 64px; }
-  #text { font-size: var(--size, 28px); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #partial { color: var(--grey); }
+  main.wide { max-width: none; }
+  .text { font-size: var(--size, 28px); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .partial, .preview { color: var(--grey); }
+  .pair .t, #both .cur .t { color: var(--trans); font-size: 0.85em; margin-bottom: 0.35em; }
+  #both .cur .t { color: var(--grey); }
+  #cols { display: flex; gap: 32px; }
+  #cols > div { flex: 1; min-width: 0; }
+  #cols.rows { flex-direction: column; gap: 0; }
+  #cols.rows > div { height: calc(50vh - 40px); overflow-y: auto; padding: 8px 0; }
+  #cols.rows > div + div { border-top: 1px solid var(--line); }
   #follow { position: fixed; right: 16px; bottom: 16px; display: none; color: #fff; background: var(--accent); border: none; }
 </style>
 </head>
 <body>
 <header>
   <span id="dot"></span><span id="state"></span>
+  <select id="layout" hidden></select>
   <button id="smaller">A−</button><button id="bigger">A+</button><button id="theme"></button>
 </header>
-<main><div id="text"><span id="final"></span><span id="partial"></span></div></main>
+<main id="main">
+  <div id="orig" class="text"><span id="final"></span><span id="partial" class="partial"></span></div>
+  <div id="both" class="text" hidden><div class="cur"><div class="o"><span></span><span class="partial"></span></div><div class="t preview"></div></div></div>
+  <div id="cols" hidden>
+    <div id="colO" class="text"><div class="cur"><span></span><span class="partial"></span></div></div>
+    <div id="colT" class="text"><div class="cur preview"></div></div>
+  </div>
+</main>
 <button id="follow"></button>
 <script>
-  // Live captions from LiveCaptions: final text in white, the unfinished tail in grey (it is replaced, not appended).
-  // Events (see forward/bus.py): snapshot, final, partial, session, ping; 'line' events are for programs.
+  // Live captions from LiveCaptions: final text in white, the unfinished tail in grey (it is replaced, not appended),
+  // and, while the app translates, the translations of the finished lines in one of the layouts below.
+  // Events (see forward/bus.py): snapshot, final, partial, line, translation, tpartial, layout, session, ping.
   const zh = (navigator.language || '').toLowerCase().startsWith('zh');
   const T = zh
     ? { waiting: '等待开始字幕', started: '正在识别', running: '正在识别', paused: '已暂停', stopped: '已停止',
-        offline: '连接中断，正在重连…', light: '浅色', dark: '深色', follow: '↓ 跟随最新' }
+        offline: '连接中断，正在重连…', light: '浅色', dark: '深色', follow: '↓ 跟随最新',
+        both: '原文与译文逐行', original: '只显示原文', translation: '只显示译文', columns: '左右两栏', rows: '上下两栏' }
     : { waiting: 'Waiting for captions', started: 'Live', running: 'Live', paused: 'Paused', stopped: 'Stopped',
-        offline: 'Connection lost, reconnecting…', light: 'Light', dark: 'Dark', follow: '↓ Follow' };
+        offline: 'Connection lost, reconnecting…', light: 'Light', dark: 'Dark', follow: '↓ Follow',
+        both: 'Line by line', original: 'Original only', translation: 'Translation only', columns: 'Two columns',
+        rows: 'Two panes' };
+  const LAYOUTS = ['both', 'original', 'translation', 'columns', 'rows'];
   const $ = id => document.getElementById(id);
   const finalNode = document.createTextNode('');
   $('final').appendChild(finalNode);
@@ -53,6 +75,7 @@
   }
 
   let size = load('size', 28), light = load('light', false), state = 'waiting';
+  let translating = false, appLayout = 'original', myLayout = load('layout', '');   // '' = what the app suggests
   function applyView() {
     document.documentElement.style.setProperty('--size', size + 'px');
     document.documentElement.classList.toggle('light', light);
@@ -67,26 +90,56 @@
   $('smaller').onclick = () => { size = Math.max(12, size - 4); save('size', size); applyView(); };
   $('bigger').onclick = () => { size = Math.min(96, size + 4); save('size', size); applyView(); };
   $('theme').onclick = () => { light = !light; save('light', light); applyView(); };
+  for (const name of LAYOUTS) $('layout').add(new Option(T[name], name));
+  $('layout').onchange = () => { myLayout = $('layout').value; save('layout', myLayout); applyLayout(); };
   applyView();
   setState('waiting');
 
-  // Keep the newest text in view unless the reader scrolled up; the button brings them back.
+  // The layout: the page's own choice, or the one the app suggests; without translation only the original.
+  function getLayout() {
+    if (!translating) return 'original';
+    return LAYOUTS.includes(myLayout) ? myLayout : appLayout;
+  }
+  function applyLayout() {
+    const name = getLayout();
+    $('layout').hidden = !translating;
+    $('layout').value = name;
+    $('orig').hidden = name !== 'original';
+    $('both').hidden = name !== 'both';
+    $('cols').hidden = !['translation', 'columns', 'rows'].includes(name);
+    $('colO').hidden = name === 'translation';
+    $('cols').classList.toggle('rows', name === 'rows');
+    $('main').classList.toggle('wide', name === 'columns' || name === 'rows');
+    toBottom();
+  }
+
+  // Keep the newest text in view unless the reader scrolled up; the button brings them back. The two panes above
+  // each other scroll on their own.
+  const panes = () => getLayout() === 'rows' ? [$('colO'), $('colT')] : [];
   const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40;
+  const paneAtBottom = el => el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
   const showFollow = on => { $('follow').style.display = on ? 'block' : 'none'; };
+  function toBottom() {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    for (const el of panes()) el.scrollTop = el.scrollHeight;
+    showFollow(false);
+  }
   function update(change) {
-    const follow = atBottom();
+    const follow = atBottom(), paneFollow = panes().map(paneAtBottom);
     change();
     if (follow) window.scrollTo(0, document.documentElement.scrollHeight);
+    panes().forEach((el, i) => { if (paneFollow[i]) el.scrollTop = el.scrollHeight; });
     showFollow(!atBottom());   // also hidden when everything fits on the screen
   }
   window.addEventListener('scroll', () => { if (atBottom()) showFollow(false); });
   window.addEventListener('resize', () => { if (atBottom()) showFollow(false); });
-  $('follow').onclick = () => { window.scrollTo(0, document.documentElement.scrollHeight); $('follow').style.display = 'none'; };
+  $('follow').onclick = toBottom;
 
-  // The app breaks caption lines at a fixed length; the page lets the browser wrap instead and keeps only the breaks
-  // after a sentence. A broken line joins with a space, or with nothing between Chinese / Japanese / Korean text.
+  // The app breaks caption lines at a fixed length; the original-only layout lets the browser wrap instead and keeps
+  // only the breaks after a sentence. A broken line joins with a space, or with nothing between Chinese / Japanese /
+  // Korean text. The layouts with translation keep the app's lines, each with its translation.
   const SENTENCE_END = '.!?。！？…:：;；"”’)）]';
-  const isCJK = c => /[぀-ヿ㐀-鿿豈-﫿가-힯]/.test(c);
+  const isCJK = c => /[぀-ヿ㐀-鿿豈-﫿가-힯]/.test(c);
   let prev = '';   // the last character shown as final text
   function toDisplay(text) {
     let out = '';
@@ -104,6 +157,40 @@
   }
   const partialDisplay = text => (prev === ' ' || prev === '\n' || prev === '') ? text.replace(/^ +/, '') : text;
 
+  // Lines with translations: the line by line layout (#both) and the two columns (#colO, #colT) are kept together.
+  let tail = '', partial = '', lastLine = 0, preview = { id: 0, text: '' };
+  const lineEls = new Map();   // line id -> {o, t, co, ct}
+  const el = (cls, text = '') => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; return d; };
+  function clearLines() {
+    for (const box of ['both', 'colO', 'colT']) for (const n of [...$(box).children]) if (!n.classList.contains('cur')) n.remove();
+    lineEls.clear();
+    tail = partial = '';
+    lastLine = 0;
+    preview = { id: 0, text: '' };
+  }
+  function addLine(id, text, trans) {
+    const pair = el('pair'), e = { o: el('o', text), t: el('t', trans || ''), co: el('', text), ct: el('', trans || '') };
+    pair.append(e.o, e.t);
+    $('both').insertBefore(pair, $('both').querySelector('.cur'));
+    $('colO').insertBefore(e.co, $('colO').querySelector('.cur'));
+    $('colT').insertBefore(e.ct, $('colT').querySelector('.cur'));
+    lineEls.set(id, e);
+    lastLine = Math.max(lastLine, id);
+  }
+  function setTranslation(id, text, grey) {
+    const e = lineEls.get(id);
+    if (!e) return;
+    for (const n of [e.t, e.ct]) { n.textContent = text; n.classList.toggle('preview', grey); }
+  }
+  function showCurrent() {   // the unfinished line: its final part, the grey tail and the grey preview translation
+    const [bf, bp] = $('both').querySelectorAll('.cur .o span'), [cf, cp] = $('colO').querySelectorAll('.cur span');
+    bf.textContent = cf.textContent = tail.replace(/^ +/, '');
+    bp.textContent = cp.textContent = partial;
+    const pv = preview.id > lastLine ? preview.text : '';
+    $('both').querySelector('.cur .t').textContent = pv;
+    $('colT').querySelector('.cur').textContent = pv;
+  }
+
   // The connection. A page in the background or on a sleeping device can lose it without the browser noticing, and
   // then nothing new arrives. So the page connects afresh when it has heard nothing for a while (the server pings every
   // 10 s), when it comes back after being hidden, when the network returns, and when a ping shows that it missed an
@@ -119,30 +206,54 @@
     const dash = (e.lastEventId || '').indexOf('-');
     if (dash > 0) { lastSid = e.lastEventId.slice(0, dash); lastSeq = Number(e.lastEventId.slice(dash + 1)); }
   }
+  const on = (name, fn) => source.addEventListener(name, e => { remember(e); fn(JSON.parse(e.data)); });
   function connect() {
     if (source) source.close();
     lastHeard = Date.now();
     lastSid = '';
     source = new EventSource('events' + (code ? '?code=' + encodeURIComponent(code) : ''));
-    source.addEventListener('snapshot', e => {
-      remember(e);
-      const d = JSON.parse(e.data);
+    on('snapshot', d => {
       prev = '';
       receivedChars = countChars(d.text);
-      update(() => { finalNode.data = toDisplay(d.text); $('partial').textContent = partialDisplay(d.partial || ''); });
+      translating = !!d.translating;
+      appLayout = d.layout || 'original';
+      update(() => {
+        finalNode.data = toDisplay(d.text);
+        partial = d.partial || '';
+        $('partial').textContent = partialDisplay(partial);
+        clearLines();
+        partial = d.partial || '';
+        for (const ln of d.lines || []) addLine(ln.id, ln.text, ln.translation);
+        tail = d.text.slice(d.text.lastIndexOf('\n') + 1);
+        preview = d.tpartial || { id: 0, text: '' };
+        if (preview.id <= lastLine && preview.text) setTranslation(preview.id, preview.text, true);
+        showCurrent();
+        applyLayout();
+      });
       setState(d.session && d.session.state ? d.session.state : 'waiting');
     });
-    source.addEventListener('final', e => {
-      remember(e);
-      const text = JSON.parse(e.data).text;
-      receivedChars += countChars(text);
-      update(() => finalNode.appendData(toDisplay(text)));
+    on('final', d => {
+      receivedChars += countChars(d.text);
+      const parts = d.text.split('\n');
+      tail = parts.length > 1 ? parts[parts.length - 1] : tail + d.text;
+      partial = '';
+      update(() => { finalNode.appendData(toDisplay(d.text)); $('partial').textContent = ''; showCurrent(); });
     });
-    source.addEventListener('partial', e => {
-      remember(e);
-      update(() => { $('partial').textContent = partialDisplay(JSON.parse(e.data).text); });
+    on('partial', d => {
+      partial = d.text;
+      update(() => { $('partial').textContent = partialDisplay(d.text); showCurrent(); });
     });
-    source.addEventListener('session', e => { remember(e); setState(JSON.parse(e.data).state); });
+    on('line', d => update(() => { addLine(d.id, d.text, ''); showCurrent(); }));
+    on('translation', d => update(() => setTranslation(d.id, d.text, false)));
+    on('tpartial', d => {
+      preview = d;
+      update(() => { if (d.id <= lastLine && d.text) setTranslation(d.id, d.text, true); showCurrent(); });
+    });
+    on('layout', d => { translating = !!d.translating; appLayout = d.layout || appLayout; applyLayout(); });
+    on('session', d => {
+      setState(d.state);
+      if (d.state === 'started') update(() => { finalNode.data = ''; prev = ''; receivedChars = 0; clearLines(); showCurrent(); });
+    });
     source.addEventListener('ping', e => {   // where the app is; if the page is anywhere else, start over
       lastHeard = Date.now();
       const d = JSON.parse(e.data);
@@ -158,6 +269,7 @@
   });
   window.addEventListener('pageshow', e => { if (e.persisted) connect(); });   // restored from the back/forward cache
   window.addEventListener('online', () => connect());
+  applyLayout();
   connect();
 </script>
 </body>

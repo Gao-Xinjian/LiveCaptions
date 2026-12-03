@@ -89,7 +89,8 @@ TABLE = {
     'GPU': 'GPU',
     # Terms and general page.
     'New…': '新建…',
-    'Terms of this profile (separated by spaces, commas or 、)': '此配置的术语（用空格、逗号或顿号分隔）',
+    'Terms of this profile (separated by spaces or commas)': '此配置的术语（用空格、逗号或顿号分隔）',
+    'e.g. hippocampus, dendrite, synapse': '例如：突触 递质 抑制',
     'New profile': '新建配置',
     'Profile name (e.g. the course):': '配置名称（例如课程名）：',
     'Delete the profile': '删除配置',
@@ -124,7 +125,7 @@ TABLE = {
     # Audio.
     'Audio source': '音频源',
     'Microphone': '麦克风',
-    'System audio (what the speakers play)': '系统声音（扬声器播放的内容）',
+    'System audio (Speaker)': '系统声音（扬声器）',
     'Device': '设备',
     'Channels': '声道',
     'Mix to mono': '混合为单声道',
@@ -247,7 +248,7 @@ TABLE = {
     'Noise floor percentile': '底噪百分位',
     'Speech above the noise floor by': '语音需高于底噪',
     'Ignore sound quieter than': '忽略低于此音量的声音',
-    'Only speech frequencies (100–4000 Hz)': '只看语音频段（100–4000 Hz）',
+    'Only speech frequencies (100 - 4000 Hz)': '只看语音频段（100 - 4000 Hz）',
     # Filters.
     'Drop known hallucinations': '丢弃已知的幻觉',
     'Phrases (one per line)': '短语（每行一个）',
@@ -388,6 +389,65 @@ TABLE = {
     'Connected:': '连接数：',
     'Other devices must be on the same network and use a link below.': '其他设备需要连在同一网络，并使用下面的链接。',
     'The page is running.': '网页正在运行。',
+    # Translation.
+    'Translation': '翻译',
+    'Translation is on, but no translation model is chosen (Model page).': '翻译已开启，但还没有选择翻译模型（“模型”页）。',
+    'Loading the translation model…': '正在加载翻译模型…',
+    'Translating with': '翻译模型：',
+    'Translation error:': '翻译出错：',
+    'Not translated:': '未翻译：',
+    'Translation model': '翻译模型',
+    'No translation model selected. Download one, or browse to a GGUF file or a CTranslate2 folder.': '未选择翻译模型。请下载一个，或浏览选择 GGUF 文件或 CTranslate2 文件夹。',
+    'Not a translation model this app can read:': '不是本程序能读取的翻译模型：',
+    'Choose a GGUF model file (Cancel: a CTranslate2 folder)': '选择 GGUF 模型文件（取消则改选 CTranslate2 文件夹）',
+    'Choose a CTranslate2 translation folder': '选择 CTranslate2 翻译模型文件夹',
+    'Licence': '许可',
+    'Translate the captions': '翻译字幕',
+    'Translate into': '翻译成',
+    'Also translate the unfinished text': '也翻译未定稿的文字',
+    'Translate unfinished text at most every': '未定稿文字的翻译间隔至少',
+    'Extra instructions': '附加提示词',
+    'Give the terms to the model': '把术语交给模型',
+    'Earlier lines as context': '作为上下文的前几行',
+    'Beam size (CTranslate2)': '束搜索宽度（CTranslate2）',
+    'Context size (llama.cpp)': '上下文长度（llama.cpp）',
+    'Pause while recognition runs (llama.cpp)': '识别运行时暂停翻译（llama.cpp）',
+    'Choose a translation model on the Model page (Download… lists TranslateGemma, Qwen3, NLLB-200 and Opus-MT).': '请在“模型”页选择翻译模型（“下载…”里有 TranslateGemma、Qwen3、NLLB-200 和 Opus-MT）。',
+    'This build of lc_native has no llama.cpp: GGUF models cannot run. Rebuild it with scripts/build_native.py.': '这个 lc_native 没有编译进 llama.cpp，无法运行 GGUF 模型。请用 scripts/build_native.py 重新编译。',
+    'Model:': '模型：',
+    'CTranslate2 uses the GPU only with NVIDIA CUDA: here it runs on the CPU.': 'CTranslate2 只能用 NVIDIA CUDA 显卡，在这台电脑上用 CPU 运行。',
+    'Opus-MT translates one language pair only, as in its name.': 'Opus-MT 只能翻译一个语言对，即名称中的那一对。',
+    'Translation colour': '译文颜色',
+    'With translation': '有翻译时的显示方式',
+    'Translation text size': '译文字号',
+    'Original and translation, line by line': '一行原文一行译文',
+    'Original only': '只显示原文',
+    'Translation only': '只显示译文',
+    'Two columns: original left, translation right': '左右两栏：左边原文，右边译文',
+    'Two panes: original above, translation below': '上下两栏：上面原文，下面译文',
+    'Page layout with translation': '有翻译时网页的显示方式',
+    'Simplified Chinese': '简体中文',
+    'Traditional Chinese': '繁体中文',
+    'Ukrainian': '乌克兰语',
+    'Polish': '波兰语',
+    'Czech': '捷克语',
+    'Swedish': '瑞典语',
+    'Danish': '丹麦语',
+    'Finnish': '芬兰语',
+    'Norwegian': '挪威语',
+    'Greek': '希腊语',
+    'Hungarian': '匈牙利语',
+    'Romanian': '罗马尼亚语',
+    'Turkish': '土耳其语',
+    'Arabic': '阿拉伯语',
+    'Hebrew': '希伯来语',
+    'Persian': '波斯语',
+    'Hindi': '印地语',
+    'Vietnamese': '越南语',
+    'Thai': '泰语',
+    'Indonesian': '印尼语',
+    'Malay': '马来语',
+    'Cantonese': '粤语',
     # Tooltips of the settings: what the option is, then what changing it does.
     'Which sound is captioned: a microphone, or what this computer plays.\n'
     'System audio uses WASAPI loopback on Windows and a Core Audio process tap on macOS.':
@@ -851,9 +911,9 @@ TABLE = {
         '字幕显示在哪里。\n'
         '开启：显示在本窗口下方。关闭：显示在单独的悬浮窗中。',
     'Colour set of the captions.\n'
-    'Custom enables the three colour settings below.':
+    'Custom enables the four colour settings below.':
         '字幕的配色方案。\n'
-        '选“自定义”后可设置下面三种颜色。',
+        '选“自定义”后可设置下面四种颜色。',
     'Colour of final text.\n'
     'Used with custom colours only.':
         '定稿文字的颜色。\n'
@@ -1030,4 +1090,77 @@ TABLE = {
     'Lower prints more, useful for troubleshooting.':
         '原生库输出信息的详细程度：1 调试，2 信息，3 警告，4 错误，5 静默。\n'
         '数值越小输出越多，便于排查问题。',
+    # Tooltips of the translation settings.
+    'The translation model: a GGUF file (llama.cpp: TranslateGemma, Qwen3) or a CTranslate2 folder (NLLB-200, Opus-MT).\n'
+    'Larger models translate better but are slower and use more memory. Translation is turned on in the Translation page.':
+        '翻译模型：GGUF 文件（llama.cpp：TranslateGemma、Qwen3）或 CTranslate2 文件夹（NLLB-200、Opus-MT）。\n'
+        '模型越大翻译越好，但越慢、占用内存越多。翻译在“翻译”页开启。',
+    'Colour of the translated lines.\n'
+    'Used with custom colours only.':
+        '译文行的颜色。\n'
+        '仅在自定义配色时生效。',
+    'How the captions show the translation while it is on (Translation page).\n'
+    'Line by line keeps each translation under its original; two columns or panes keep them apart.':
+        '开启翻译（“翻译”页）时字幕如何显示译文。\n'
+        '逐行显示时译文紧跟在原文下方；左右两栏或上下两栏则把两者分开。',
+    'Size of the translated text, relative to the font size.\n'
+    'Smaller keeps the original in front; larger makes the translation easier to read.':
+        '译文的字号，相对于字幕字号。\n'
+        '越小越突出原文；越大译文越容易阅读。',
+    'What the page shows first while translation is on.\n'
+    'Each viewer can still switch the layout on the page.':
+        '开启翻译时网页默认的显示方式。\n'
+        '观看者仍可在网页上自己切换。',
+    'Translates each finished line after recognition; the captions never wait for it.\n'
+    'On: needs a translation model (Model page) and costs extra power and memory.':
+        '识别完成后逐行翻译已定稿的字幕；字幕本身不会等待翻译。\n'
+        '开启：需要翻译模型（“模型”页），并额外耗电、占用内存。',
+    'The language of the translation.\n'
+    'Lines already in this language stay as they are.':
+        '译文的语言。\n'
+        '本来就是这种语言的行保持原样。',
+    'The processor that runs the translation model.\n'
+    'GPU is usually faster. CTranslate2 models (NLLB, Opus-MT) use only NVIDIA GPUs, otherwise the CPU.':
+        '运行翻译模型的处理器。\n'
+        'GPU 通常更快。CTranslate2 模型（NLLB、Opus-MT）只能用 NVIDIA GPU，否则用 CPU。',
+    'Which graphics card runs the translation model when the device is GPU.\n'
+    'Discrete cards are usually faster; integrated ones usually use less power.':
+        '设备选 GPU 时，用哪一块显卡运行翻译模型。\n'
+        '独立显卡通常更快；集成显卡通常更省电。',
+    'Number of CPU threads used for translation.\n'
+    'More finishes sooner but wakes more cores. Never more than the logical cores are used.':
+        '翻译使用的 CPU 线程数。\n'
+        '越多算得越快，但会唤醒更多核心。实际不会超过逻辑核心数。',
+    'Shows a grey preview translation of the line being spoken, replaced when the line is finished.\n'
+    'On: the translation appears earlier, at the cost of one more translation per interval.':
+        '正在说的这一行先显示灰色的预览译文，这一行结束后被正式译文替换。\n'
+        '开启：译文出现得更早，代价是每个间隔多翻译一次。',
+    'Extra instructions for chat models such as Qwen3, e.g. "Use a formal style."\n'
+    'TranslateGemma, NLLB and Opus-MT take none.':
+        '给 Qwen3 等对话模型的附加提示词，例如“使用正式的语气”。\n'
+        'TranslateGemma、NLLB 和 Opus-MT 不接受提示词。',
+    'Gives the terms of the Terms page to chat models such as Qwen3.\n'
+    'On: terms are translated more consistently; a long list makes each line a little slower.':
+        '把“术语”页的术语交给 Qwen3 等对话模型。\n'
+        '开启：术语翻译更一致；术语很多时每行会稍慢。',
+    'Shortest time between preview translations of the unfinished line.\n'
+    'Shorter is more up to date but uses more power.':
+        '未定稿的行两次预览翻译之间的最短间隔。\n'
+        '越短越及时，但更耗电。',
+    'Earlier lines, with their translations, that chat models see as context.\n'
+    'More keeps names and terms consistent but makes each line slower.':
+        '对话模型作为上下文看到的前几行及其译文。\n'
+        '越多人名和术语越前后一致，但每行越慢。',
+    'Number of candidate translations a CTranslate2 model keeps while writing.\n'
+    '1 = fastest (greedy). Larger beams are slower and a little more accurate.':
+        'CTranslate2 模型翻译时同时保留的候选译文数。\n'
+        '1 = 最快（贪心解码）。越大越慢，准确率略有提高。',
+    'Most tokens a llama.cpp model holds at once: instructions, earlier lines and the translation.\n'
+    'Larger fits more context but uses more memory.':
+        'llama.cpp 模型一次最多容纳的 token 数：提示词、前几行和译文。\n'
+        '越大能放下越多上下文，但占用内存越多。',
+    'Makes a llama.cpp translation wait between tokens while Whisper runs.\n'
+    'On: translation never delays the captions themselves. Off: translations may come sooner.':
+        'Whisper 运行时，让 llama.cpp 翻译在两个 token 之间等待。\n'
+        '开启：翻译不会拖慢字幕本身。关闭：译文可能出现得更早。',
 }

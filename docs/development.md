@@ -15,6 +15,7 @@ livecaptions/
   output/             session folders: audio recording and transcript writers
   stats/              memory, CPU, GPU, inference load and battery readings for the monitor strip
   streaming/          the three streaming policies, audio buffer, endpointing and Whisper's prompt
+  translate/          translation of finished lines on its own thread: llama.cpp (GGUF) and CTranslate2 engines
   ui/                 Qt windows (settings forms generated from the schema); i18n/zh_CN.py holds the Chinese text
   vad/                voice activity detection: Silero, TEN VAD, adaptive energy threshold; automatic gain
   __init__.py         app name, version and sample rate
@@ -24,7 +25,7 @@ livecaptions/
   pipeline.py         capture -> VAD -> streaming policy -> engine -> filters -> writers, on its own thread
   power.py            process priority and Windows efficiency mode (EcoQoS)
   selfcheck.py        --self-check of an install
-native/lc_native/     C++ library for ctypes: miniaudio capture, whisper.cpp, Silero VAD, macOS process tap (one DLL / dylib)
+native/lc_native/     C++ library for ctypes: miniaudio capture, whisper.cpp, Silero VAD, llama.cpp, macOS process tap (one DLL / dylib)
 packaging/            PyInstaller spec and entry script
 scripts/              build_native.py (lc_native), build_app.py (PyInstaller package)
 tools/                replay.py: feeds a WAV file through the pipeline as if it were live
@@ -39,6 +40,8 @@ tools/                replay.py: feeds a WAV file through the pipeline as if it 
 | `--gpu` | `vulkan`, `metal`, `cuda` or `cpu` | Vulkan on Windows, Metal on macOS, otherwise CPU |
 | `--portable` | do not optimise for this CPU, for builds to share | off |
 | `--whisper-dir` | whisper.cpp source folder | `../whisper.cpp`, or the pinned commit |
+| `--llama-dir` | llama.cpp source folder | `../llama.cpp`, or the pinned tag |
+| `--no-llama` | leave llama.cpp out: no translation with GGUF models | off |
 | `--build-dir` | CMake build folder; keep it short on Windows | `build` |
 | `--jobs` | parallel build jobs | CPU count |
 

@@ -1,4 +1,4 @@
-"""ctypes bindings for lc_native (native/lc_native): audio capture, whisper.cpp and Silero VAD."""
+"""ctypes bindings for lc_native (native/lc_native): audio capture, whisper.cpp, Silero VAD and llama.cpp."""
 import ctypes as C
 import os
 import sys
@@ -48,7 +48,7 @@ class GpuInfo(C.Structure):
 
 _STRUCTS = [DeviceInfo, AudioParams, DecodeParams, TokenInfo, GpuInfo]  # order of lc_struct_sizes
 
-LIB_VERSION = 3   # lc_version() of the library this module expects
+LIB_VERSION = 4   # lc_version() of the library this module expects
 _P = C.c_void_p
 _SIGNATURES = {
     'lc_version': (C.c_int32, []),
@@ -92,7 +92,18 @@ _SIGNATURES = {
     'lc_vad_process': (C.c_int32, [_P, C.POINTER(C.c_float), C.c_int32, C.POINTER(C.c_float), C.c_int32]),
     'lc_vad_reset': (None, [_P]),
     'lc_vad_free': (None, [_P]),
+    'lc_llm_available': (C.c_int32, []),
+    'lc_llm_load': (_P, [C.c_char_p, C.c_int32, C.c_int32, C.c_int32, C.c_int32, C.c_char_p, C.c_int32]),
+    'lc_llm_free': (None, [_P]),
+    'lc_llm_generate': (C.c_int32, [_P, C.c_char_p, C.c_int32, C.c_int32, C.c_char_p, C.c_int32]),
+    'lc_llm_abort': (None, [_P, C.c_int32]),
+    'lc_llm_n_ctx': (C.c_int32, [_P]),
+    'lc_llm_count_tokens': (C.c_int32, [_P, C.c_char_p]),
+    'lc_llm_meta': (C.c_int32, [_P, C.c_char_p, C.c_char_p, C.c_int32]),
+    'lc_llm_chat': (C.c_int32, [_P, C.c_int32, C.POINTER(C.c_char_p), C.POINTER(C.c_char_p), C.c_char_p, C.c_int32]),
+    'lc_asr_busy': (None, [C.c_int32]),
 }
+LLM_OUT_BYTES = 1 << 16   # a generated line or a chat template fits easily
 
 
 def get_lib_candidates():
@@ -177,3 +188,68 @@ def list_gpus():
 def set_log_level(level):
     """Set the lowest whisper.cpp/ggml log level printed to stderr (1 debug .. 4 error, 5 silent)."""
     load_lib().lc_set_log_level(level)
+
+
+def has_llm():
+    """Return whether lc_native was built with llama.cpp."""
+    try:
+        return bool(load_lib().lc_llm_available())
+    except (NativeError, OSError):
+        return False
+
+
+def set_asr_busy(delta):
+    """Tell lc_native that recognition starts (+1) or ends (-1), for recognition outside whisper.cpp."""
+    try:
+        load_lib().lc_asr_busy(delta)
+    except (NativeError, OSError):
+        pass
+
+
+class LlmModel:
+    """A llama.cpp model with its context in lc_native; one generation at a time."""
+
+    def __init__(self, path, use_gpu, gpu_device, n_ctx, n_threads):
+        self.lib = load_lib()
+        err = make_err_buf()
+        self.h = self.lib.lc_llm_load(path.encode('utf-8'), int(use_gpu), gpu_device, n_ctx, n_threads, err, len(err))
+        if not self.h:
+            raise NativeError(err2str(err) or 'cannot load the model')
+        self.out = C.create_string_buffer(LLM_OUT_BYTES)
+
+    def free(self):
+        if self.h:
+            self.lib.lc_llm_free(self.h)
+            self.h = None
+
+    def abort(self, flag):
+        if self.h:
+            self.lib.lc_llm_abort(self.h, flag)
+
+    def meta(self, key):
+        """Return a GGUF metadata value as text ('' if missing)."""
+        n = self.lib.lc_llm_meta(self.h, key.encode('utf-8'), self.out, len(self.out))
+        return self.out.value.decode('utf-8', errors='replace') if n >= 0 else ''
+
+    def count_tokens(self, text):
+        return self.lib.lc_llm_count_tokens(self.h, text.encode('utf-8'))
+
+    def apply_template(self, messages):
+        """Return the model's chat template applied to [(role, text)] plus the assistant's start (ChatML if unknown)."""
+        roles = (C.c_char_p * len(messages))(*[r.encode('utf-8') for r, _ in messages])
+        texts = (C.c_char_p * len(messages))(*[t.encode('utf-8') for _, t in messages])
+        n = self.lib.lc_llm_chat(self.h, len(messages), roles, texts, self.out, len(self.out))
+        if n > 0:
+            return self.out.raw[:n].decode('utf-8', errors='replace')
+        return ''.join(f'<|im_start|>{r}\n{t}<|im_end|>\n' for r, t in messages) + '<|im_start|>assistant\n'
+
+    def generate(self, prompt, max_tokens, flags):
+        """Return the greedy continuation of prompt (flags: 1 = one line, 2 = wait while recognition runs)."""
+        n = self.lib.lc_llm_generate(self.h, prompt.encode('utf-8'), max_tokens, flags, self.out, len(self.out))
+        if n == -1:
+            raise NativeError('the prompt does not fit the context size')
+        if n == -3:
+            return ''
+        if n < 0:
+            raise NativeError(f'llama.cpp generation failed ({n})')
+        return self.out.raw[:n].decode('utf-8', errors='replace')

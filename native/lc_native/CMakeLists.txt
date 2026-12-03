@@ -1,9 +1,11 @@
-# lc_native: one shared library with miniaudio capture, whisper.cpp and its Silero VAD, loaded by livecaptions/native.py.
+# lc_native: one shared library with miniaudio capture, whisper.cpp and its Silero VAD, and llama.cpp for translation,
+# loaded by livecaptions/native.py.
 #
 #   cmake -S native/lc_native -B build/native -DCMAKE_BUILD_TYPE=Release [-DLC_GPU=vulkan|metal|cuda|cpu]
 #   cmake --build build/native --config Release
 #
-# whisper.cpp comes from WHISPER_DIR if it exists (e.g. a sibling checkout), otherwise it is fetched at the pinned commit.
+# whisper.cpp comes from WHISPER_DIR if it exists (e.g. a sibling checkout), otherwise it is fetched at the pinned commit;
+# llama.cpp likewise from LLAMA_DIR or the pinned tag (-DLC_LLAMA=OFF leaves it out).
 
 cmake_minimum_required(VERSION 3.21)
 # macOS: 13.3 for the Accelerate BLAS calls in ggml; the process tap is used only on 14.2+ (checked at run time)
@@ -60,13 +62,41 @@ else()
     set(LC_WHISPER_SRC ${whisper_SOURCE_DIR})
 endif()
 
-add_library(lc_native SHARED lc_native.cpp lc_native.h lc_internal.h)
+# llama.cpp on whisper.cpp's ggml: it uses the ggml target defined above instead of its own copy. The tag is the one
+# whisper.cpp's talk-llama example builds against at the pinned commit, so the two agree on ggml.
+option(LC_LLAMA "build in llama.cpp (translation with chat models)" ON)
+set(LC_LLAMA_TAG "v0.6.0" CACHE STRING "pinned llama.cpp tag")
+set(LLAMA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../llama.cpp" CACHE PATH "llama.cpp source folder (fetched if missing)")
+if (LC_LLAMA)
+    set(LLAMA_BUILD_COMMON   OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_SERVER   OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_TOOLS    OFF CACHE BOOL "" FORCE)
+    set(LLAMA_CURL           OFF CACHE BOOL "" FORCE)
+    if (EXISTS "${LLAMA_DIR}/CMakeLists.txt")
+        get_filename_component(LLAMA_DIR "${LLAMA_DIR}" ABSOLUTE)
+        add_subdirectory(${LLAMA_DIR} l EXCLUDE_FROM_ALL)
+    else()
+        cmake_minimum_required(VERSION 3.28)
+        include(FetchContent)
+        FetchContent_Declare(llama GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git GIT_TAG ${LC_LLAMA_TAG}
+                             GIT_SHALLOW TRUE EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(llama)
+    endif()
+endif()
+
+add_library(lc_native SHARED lc_native.cpp lc_llm.cpp lc_native.h lc_internal.h)
 if (APPLE)
     target_sources(lc_native PRIVATE lc_tap_macos.mm)
     set_source_files_properties(lc_tap_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 target_include_directories(lc_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${LC_WHISPER_SRC}/examples)   # miniaudio.h
 target_link_libraries(lc_native PRIVATE whisper ggml)
+if (LC_LLAMA)
+    target_link_libraries(lc_native PRIVATE llama)
+    target_compile_definitions(lc_native PRIVATE LC_HAVE_LLAMA=1)
+endif()
 if (MSVC)
     target_compile_options(lc_native PRIVATE /utf-8)
     target_compile_definitions(lc_native PRIVATE _CRT_SECURE_NO_WARNINGS)

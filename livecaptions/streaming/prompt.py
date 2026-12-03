@@ -7,12 +7,15 @@ TERM_SEPARATORS = r'[\s,，、;；]+'
 
 
 def split_terms(text):
-    """Split a terms text into words (separated by spaces, commas, 、 or semicolons)."""
+    """Split a terms text into words (separated by spaces, commas or semicolons, Western or Chinese)."""
     return [w for w in re.split(TERM_SEPARATORS, text) if w]
 
 
 def terms2line(words):
-    """Write terms as one short line, e.g. "苹果、香蕉。", which reads to Whisper like earlier text."""
+    """
+    Write terms as one short line, e.g. "synapse, dendrite, axon.", which reads to Whisper like earlier text.
+    Chinese terms are joined with the Chinese enumeration comma and full stop.
+    """
     if not words:
         return ''
     cjk = any(is_cjk(c) for w in words for c in w)

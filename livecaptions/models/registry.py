@@ -13,7 +13,7 @@ REGISTRY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'regist
 @dataclass
 class RegistryEntry:
     id: str
-    backend: str  # 'whispercpp', 'fasterwhisper' or 'vad'
+    backend: str  # 'whispercpp', 'fasterwhisper', 'vad', or translation: 'ct2mt' (CTranslate2), 'gguf' (llama.cpp)
     repo: str  # Hugging Face or GitHub repo
     files: list = field(default_factory=list)  # files to fetch; empty = the whole repo (faster-whisper)
     size: int = 0  # bytes
@@ -22,7 +22,7 @@ class RegistryEntry:
     can_translate: bool = True
     family: str = ''
     source: str = 'hf'  # 'hf' (huggingface_hub) or 'github' (one raw file at a pinned commit)
-    commit: str = ''
+    commit: str = ''  # GitHub: the pinned commit; Hugging Face: the pinned revision ('' = the newest)
     platforms: dict = field(default_factory=dict)  # GitHub: OS -> {path, name, size, blob}
     license: str = ''
     github: dict = field(default_factory=dict)  # GitHub: the file of this OS

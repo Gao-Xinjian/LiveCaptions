@@ -23,12 +23,14 @@ Needs Python 3.11+, CMake 3.21+, the Visual Studio C++ build tools and, for the 
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[dev,chinese,audio-formats,faster-whisper]"
+.venv\Scripts\python -m pip install -e ".[dev,chinese,audio-formats,faster-whisper,translation]"
 .venv\Scripts\python scripts\build_native.py            # Vulkan; --gpu cpu without the Vulkan SDK
 .venv\Scripts\python -m livecaptions
 ```
 
-whisper.cpp is taken from `../whisper.cpp` if it is there, otherwise CMake fetches the pinned commit.
+whisper.cpp and llama.cpp are taken from `../whisper.cpp` and `../llama.cpp` if they are there, otherwise CMake fetches
+the pinned versions (fetching llama.cpp needs CMake 3.28+). The `translation` extra (CTranslate2, SentencePiece) is
+only needed for the NLLB-200 and Opus-MT translation models; GGUF models run in `lc_native`.
 
 ## From source: macOS
 
@@ -37,10 +39,10 @@ Needs macOS 13.3+ (system audio: 14.2+), Python 3.11+, CMake 3.28+ and the Xcode
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev,chinese,audio-formats,faster-whisper]"
+.venv/bin/python -m pip install -e ".[dev,chinese,audio-formats,faster-whisper,translation]"
 .venv/bin/python scripts/build_native.py            # Metal and the Core Audio process tap
 .venv/bin/python -m livecaptions
 ```
 
-whisper.cpp is found as on Windows. From a terminal, the microphone and system audio permissions go to the terminal app
+whisper.cpp and llama.cpp are found as on Windows. From a terminal, the microphone and system audio permissions go to the terminal app
 (System Settings → Privacy & Security).

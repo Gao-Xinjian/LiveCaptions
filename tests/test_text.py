@@ -11,19 +11,19 @@ def make_units(keys):
 
 
 def test_units_split_words_and_cjk():
-    seg = Segment(0.0, 2.0, [Piece(b' Hello,', 0.0, 0.5), Piece(b' world', 0.5, 1.0), Piece('。苹'.encode(), 1.0, 1.5),
-                             Piece('果'.encode(), 1.5, 2.0)])
+    seg = Segment(0.0, 2.0, [Piece(b' Hello,', 0.0, 0.5), Piece(b' world', 0.5, 1.0), Piece('。突'.encode(), 1.0, 1.5),
+                             Piece('触'.encode(), 1.5, 2.0)])
     units = segments2units([seg], 10.0)
-    assert [u.key for u in units] == ['hello', 'world', '苹', '果']
-    assert units2text(units) == 'Hello, world。苹果'
+    assert [u.key for u in units] == ['hello', 'world', '突', '触']
+    assert units2text(units) == 'Hello, world。突触'
     assert units[0].t0 == 10.0 and units[-1].t1 == 12.0
 
 
 def test_units_partial_utf8_tokens():
-    data = '香'.encode()
+    data = '递'.encode()
     seg = Segment(0, 1, [Piece(data[:2], 0.0, 0.4), Piece(data[2:], 0.4, 0.8)])
     units = segments2units([seg], 0.0)
-    assert [u.key for u in units] == ['香']
+    assert [u.key for u in units] == ['递']
     assert units[0].t0 == 0.0 and units[0].t1 == 0.8
 
 
@@ -41,9 +41,9 @@ def test_kept_prefix():
 
 
 def test_terms_line_and_split():
-    assert split_terms('苹果 香蕉、葡萄,  mango') == ['苹果', '香蕉', '葡萄', 'mango']
-    assert terms2line(['苹果', '香蕉']) == '苹果、香蕉。'
-    assert terms2line(['apple', 'banana']) == 'apple, banana.'
+    assert split_terms('突触 递质、抑制,  synapse') == ['突触', '递质', '抑制', 'synapse']
+    assert terms2line(['突触', '递质']) == '突触、递质。'
+    assert terms2line(['axon', 'dendrite']) == 'axon, dendrite.'
 
 
 class FakeTokenizer:
@@ -77,8 +77,8 @@ def test_cut_repetitions():
 
 
 def test_terms_only_and_kana():
-    assert hf.is_terms_only(make_units(['苹', '果']), ['苹果', '香蕉'])
-    assert not hf.is_terms_only(make_units(['苹', '果', '了']), ['苹果'])
+    assert hf.is_terms_only(make_units(['抑', '制']), ['抑制', '突触'])
+    assert not hf.is_terms_only(make_units(['抑', '制', '了']), ['抑制'])
     units = [Unit('はい', 'はい', 0, 1), Unit('好', '好', 1, 2)]
     assert [u.key for u in hf.drop_kana(units)] == ['好']
 

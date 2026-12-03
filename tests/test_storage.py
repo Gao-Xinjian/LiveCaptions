@@ -60,7 +60,7 @@ def test_empty_session_is_deleted(tmp_path):
 def test_session_name():
     from datetime import datetime
     now = datetime(2026, 11, 21, 9, 5, 7)
-    assert make_session_name('%Y-%m-%d %H-%M-%S {profile}', 'Demo', now) == '2026-11-21 09-05-07 Demo'
+    assert make_session_name('%Y-%m-%d %H-%M-%S {profile}', 'Neuro', now) == '2026-11-21 09-05-07 Neuro'
     assert make_session_name('%Y-%m-%d {profile}', 'default', now) == '2026-11-21'
     assert make_session_name('a/b:{profile}', 'x', now) == 'a_b_x'
 

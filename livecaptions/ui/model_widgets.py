@@ -1,4 +1,4 @@
-"""Model selection (installed models, browse) and the download dialog."""
+"""Model selection (installed models, browse) and the download dialog, for speech and translation models."""
 import os
 import shutil
 import threading
@@ -21,12 +21,18 @@ def fmt_bytes(n):
 
 
 class ModelPicker(QWidget):
-    """Combo of installed models of the current backend, with Browse, Download and Delete."""
+    """Combo of installed models of the current backend (or the translation models), with Browse, Download and Delete."""
     changed = Signal(str)
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, kind='asr'):
+        """
+        Args:
+            cfg: Config
+            kind: 'asr' (cfg.model.path, models of the selected backend) or 'mt' (cfg.model.mt_path)
+        """
         super().__init__()
         self.cfg = cfg
+        self.kind = kind
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
@@ -48,15 +54,27 @@ class ModelPicker(QWidget):
         lay.addWidget(self.info)
         self.refresh()
 
+    def get_path(self):
+        return self.cfg.model.mt_path if self.kind == 'mt' else self.cfg.model.path
+
+    def set_path(self, path):
+        if self.kind == 'mt':
+            self.cfg.model.mt_path = path
+        else:
+            self.cfg.model.path = path
+
+    def is_mine(self, fmt):
+        """Return whether a model format belongs in this picker."""
+        return fmt in manager.MT_FORMATS if self.kind == 'mt' else fmt == self.cfg.model.backend
+
     def refresh(self):
         """Fill the combo with installed models of the backend, plus the current path if it is elsewhere."""
         self.combo.blockSignals(True)
         self.combo.clear()
-        backend = self.cfg.model.backend
         for m in manager.list_installed(get_models_dir(self.cfg)):
-            if m.backend == backend:
+            if self.is_mine(m.backend):
                 self.combo.addItem(f'{m.name}  ({fmt_bytes(m.size)})', m.path)
-        cur = self.cfg.model.path
+        cur = self.get_path()
         if cur and self.combo.findData(cur) < 0:
             self.combo.addItem(os.path.basename(os.path.normpath(cur)) or cur, cur)
         idx = self.combo.findData(cur)
@@ -68,12 +86,17 @@ class ModelPicker(QWidget):
         self._show_info()
 
     def _show_info(self):
-        path = self.cfg.model.path
+        path = self.get_path()
         if not path:
-            self.info.setText(tr('No model selected. Download one, or browse to a model file or folder.'))
+            self.info.setText(tr('No translation model selected. Download one, or browse to a GGUF file or a '
+                                 'CTranslate2 folder.') if self.kind == 'mt' else
+                              tr('No model selected. Download one, or browse to a model file or folder.'))
             return
         fmt = manager.detect_format(path)
-        if fmt is None:
+        if self.kind == 'mt':
+            engine = {'gguf': 'llama.cpp', 'ct2mt': 'CTranslate2'}.get(fmt)
+            self.info.setText(f'{path}  ({engine})' if engine else tr('Not a translation model this app can read:') + ' ' + path)
+        elif fmt is None:
             self.info.setText(tr('Not a model this app can read:') + ' ' + path)
         elif fmt == 'pt':
             self.info.setText(tr('openai-whisper .pt models are not supported yet.'))
@@ -84,28 +107,33 @@ class ModelPicker(QWidget):
 
     def _on_pick(self, idx):
         path = self.combo.itemData(idx) if idx >= 0 else ''
-        if path and path != self.cfg.model.path:
-            self.cfg.model.path = path
+        if path and path != self.get_path():
+            self.set_path(path)
             self._show_info()
             self.changed.emit(path)
 
     def _browse(self):
         start = get_models_dir(self.cfg)
-        if self.cfg.model.backend == 'fasterwhisper':
+        if self.kind == 'mt':
+            path, _ = QFileDialog.getOpenFileName(self, tr('Choose a GGUF model file (Cancel: a CTranslate2 folder)'),
+                                                  start, 'GGUF (*.gguf);;*')
+            if not path:
+                path = QFileDialog.getExistingDirectory(self, tr('Choose a CTranslate2 translation folder'), start)
+        elif self.cfg.model.backend == 'fasterwhisper':
             path = QFileDialog.getExistingDirectory(self, tr('Choose a CTranslate2 model folder'), start)
         else:
             path, _ = QFileDialog.getOpenFileName(self, tr('Choose a ggml model file'), start, 'ggml (*.bin);;*')
         if path:
-            self.cfg.model.path = os.path.normpath(path)
+            self.set_path(os.path.normpath(path))
             self.refresh()
-            self.changed.emit(self.cfg.model.path)
+            self.changed.emit(self.get_path())
 
     def _download(self):
-        dlg = DownloadDialog(self.cfg, self)
+        dlg = DownloadDialog(self.cfg, self, self.kind)
         dlg.exec()
-        if dlg.installed_path and manager.detect_format(dlg.installed_path) == self.cfg.model.backend:
-            self.cfg.model.path = dlg.installed_path
-            self.changed.emit(self.cfg.model.path)
+        if dlg.installed_path and self.is_mine(manager.detect_format(dlg.installed_path)):
+            self.set_path(dlg.installed_path)
+            self.changed.emit(self.get_path())
         self.refresh()
 
     def _delete(self):
@@ -118,8 +146,8 @@ class ModelPicker(QWidget):
         ans = QMessageBox.question(self, tr('Delete'), tr('Delete this model from the disk? This cannot be undone.') + f'\n\n{path}')
         if ans == QMessageBox.StandardButton.Yes:
             manager.delete_model(path)
-            if self.cfg.model.path == path:
-                self.cfg.model.path = ''
+            if self.get_path() == path:
+                self.set_path('')
                 self.changed.emit('')
             self.refresh()
 
@@ -130,11 +158,12 @@ class _DlBridge(QObject):
 
 
 class DownloadDialog(QDialog):
-    """Lists the registry models (plus the Silero VAD model) and downloads one with huggingface_hub."""
+    """Lists the registry models (speech with the VAD files, or translation) and downloads one with huggingface_hub."""
 
-    def __init__(self, cfg, parent=None):
+    def __init__(self, cfg, parent=None, kind='asr'):
         super().__init__(parent)
         self.cfg = cfg
+        self.kind = kind
         self.setWindowTitle(tr('Download models'))
         self.resize(760, 520)
         self.installed_path = ''
@@ -145,7 +174,8 @@ class DownloadDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel(tr('Models go to:') + ' ' + get_models_dir(cfg)))
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels([tr('Model'), tr('Download'), tr('Memory (approx.)'), tr('Translate'), tr('Installed')])
+        fourth = tr('Licence') if kind == 'mt' else tr('Translate')
+        self.table.setHorizontalHeaderLabels([tr('Model'), tr('Download'), tr('Memory (approx.)'), fourth, tr('Installed')])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -171,7 +201,10 @@ class DownloadDialog(QDialog):
 
     def _fill(self):
         mdir = get_models_dir(self.cfg)
-        self.entries = manager.get_registry(self.cfg.model.backend) + manager.get_registry('vad')
+        if self.kind == 'mt':
+            self.entries = manager.get_registry('mt')
+        else:
+            self.entries = manager.get_registry(self.cfg.model.backend) + manager.get_registry('vad')
         self.table.setRowCount(len(self.entries))
         for r, e in enumerate(self.entries):
             if e.family == 'ten':
@@ -180,15 +213,20 @@ class DownloadDialog(QDialog):
                 name = tr('Silero VAD model (speech detection)')
             else:
                 name = e.id
-            cells = [name, fmt_bytes(e.size), fmt_bytes(e.get_ram_estimate()) if e.backend != 'vad' else '–',
-                     '–' if e.backend == 'vad' else tr('yes') if e.can_translate else tr('no'),
+            if e.backend in manager.MT_FORMATS:
+                name = f'{e.id}  ({"llama.cpp" if e.backend == "gguf" else "CTranslate2"})'
+                fourth = e.license
+            else:
+                fourth = '–' if e.backend == 'vad' else tr('yes') if e.can_translate else tr('no')
+            cells = [name, fmt_bytes(e.size), fmt_bytes(e.get_ram_estimate()) if e.backend != 'vad' else '–', fourth,
                      '✓' if manager.is_installed(e, mdir) else '']
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if c:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if e.license:
-                    item.setToolTip(tr('Licence:') + ' ' + e.license + f'\nhttps://github.com/{e.repo}')
+                    host = 'github.com' if e.source == 'github' else 'huggingface.co'
+                    item.setToolTip(tr('Licence:') + ' ' + e.license + f'\nhttps://{host}/{e.repo}')
                 self.table.setItem(r, c, item)
 
     def _start(self):

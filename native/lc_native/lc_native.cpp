@@ -1,4 +1,5 @@
-// lc_native: miniaudio capture, whisper.cpp and Silero VAD behind a small C API for ctypes (see lc_native.h).
+// lc_native: miniaudio capture, whisper.cpp and Silero VAD behind a small C API for ctypes (see lc_native.h);
+// the llama.cpp part (translation) is in lc_llm.cpp.
 #ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -34,14 +35,30 @@ std::atomic<int> g_log_min{GGML_LOG_LEVEL_WARN};
 int              g_log_last = GGML_LOG_LEVEL_INFO;   // level of the line a CONT message continues
 std::once_flag   g_log_once;
 
-void LogCallback(ggml_log_level level, const char * text, void * /*user*/) {
+} // namespace
+
+// The log of whisper.cpp, ggml and llama.cpp: lines below the set level are dropped.
+void LcGgmlLog(ggml_log_level level, const char * text, void * /*user*/) {
     const int lv = level == GGML_LOG_LEVEL_CONT ? g_log_last : (int) level;
     g_log_last = lv;
     if (lv >= g_log_min.load()) fputs(text, stderr);
 }
 
+// The index-th GPU or iGPU device, in the order lc_gpu_get lists them (whisper's gpu_device order); null if none.
+ggml_backend_dev_t LcGetGpuDevice(int index) {
+    int cnt = 0;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        ggml_backend_dev_t dev  = ggml_backend_dev_get(i);
+        const auto         type = ggml_backend_dev_type(dev);
+        if ((type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) && cnt++ == index) return dev;
+    }
+    return nullptr;
+}
+
+namespace {
+
 void EnsureLog() {
-    std::call_once(g_log_once, [] { whisper_log_set(LogCallback, nullptr); });
+    std::call_once(g_log_once, [] { whisper_log_set(LcGgmlLog, nullptr); });
 }
 
 void SetError(char * err, int32_t len, const std::string & msg) {
@@ -119,7 +136,7 @@ void LcLog(int level, const char * fmt, ...) {
 
 extern "C" {
 
-int32_t lc_version(void) { return 3; }   // 3: lc_audio_levels, lc_audio_position
+int32_t lc_version(void) { return 4; }   // 3: lc_audio_levels, lc_audio_position; 4: lc_llm_*, lc_asr_busy
 
 int32_t lc_system_audio_available(void) {
 #ifdef _WIN32
@@ -394,7 +411,10 @@ int32_t lc_whisper_full(lc_whisper * w, const lc_decode_params * d, const float 
     p.abort_callback_user_data         = w;
     p.encoder_begin_callback           = [](whisper_context *, whisper_state *, void * ud) { return static_cast<lc_whisper *>(ud)->abort.load() == 0; };
     p.encoder_begin_callback_user_data = w;
-    return whisper_full_with_state(w->ctx, w->st, p, pcm, n);
+    g_lc_asr_busy++;   // a translation on the same GPU waits until this run is done
+    const int ret = whisper_full_with_state(w->ctx, w->st, p, pcm, n);
+    g_lc_asr_busy--;
+    return ret;
 }
 
 void lc_whisper_abort(lc_whisper * w, int32_t flag) { w->abort = flag; }

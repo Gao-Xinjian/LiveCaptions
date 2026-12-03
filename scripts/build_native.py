@@ -1,4 +1,4 @@
-"""Build native/lc_native with CMake and copy the library into livecaptions/bin."""
+"""Build native/lc_native (whisper.cpp, llama.cpp, capture) with CMake and copy the library into livecaptions/bin."""
 import argparse
 import glob
 import os
@@ -26,6 +26,10 @@ def main():
                         help='CMake build folder; keep it short on Windows (default: build)')
     parser.add_argument('--whisper-dir', default='',
                         help='whisper.cpp source folder; empty = sibling checkout or fetch the pinned commit (default: empty)')
+    parser.add_argument('--llama-dir', default='',
+                        help='llama.cpp source folder; empty = sibling checkout or fetch the pinned tag (default: empty)')
+    parser.add_argument('--no-llama', action='store_true',
+                        help='leave llama.cpp out: no translation with GGUF chat models (default: off)')
     parser.add_argument('--portable', action='store_true',
                         help='do not optimise for this CPU, for builds to share (default: off)')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4, help='parallel build jobs (default: CPU count)')
@@ -37,6 +41,9 @@ def main():
                f'-DLC_NATIVE_CPU={"OFF" if args.portable else "ON"}']
     if args.whisper_dir:
         cfg_cmd.append(f'-DWHISPER_DIR={os.path.abspath(args.whisper_dir)}')
+    if args.llama_dir:
+        cfg_cmd.append(f'-DLLAMA_DIR={os.path.abspath(args.llama_dir)}')
+    cfg_cmd.append(f'-DLC_LLAMA={"OFF" if args.no_llama else "ON"}')
     subprocess.check_call(cfg_cmd)
 
     # Build.

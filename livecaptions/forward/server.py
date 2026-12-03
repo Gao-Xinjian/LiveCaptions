@@ -3,11 +3,13 @@ The share server (PLAN.md §19.5): a read-only web page with the live captions, 
 for this computer or, when allowed, the local network. Python's own http.server, one thread per connection.
 
     /                  the caption page for browsers
-    /events            Server-Sent Events: a snapshot, then final, partial, line and session events (forward/bus.py),
+    /events            Server-Sent Events: a snapshot, then final, partial, line, translation, tpartial and session
+                       events (forward/bus.py),
                        and while nothing happens a ping every 10 s with the session, the number of the last event and
                        the length of the final text (characters), which the page checks against what it got
     /transcript.txt    the final text of the current session
-    /transcript.json   {'session': ..., 'text': ..., 'lines': [{'text', 't0', 't1', 'seq'}], 'partial': ...}
+    /transcript.json   {'session': ..., 'text': ..., 'lines': [{'id', 'text', 't0', 't1', 'seq', 'translation'}],
+                        'partial': ..., 'layout': ...}
     /api/state         {'session': ..., 'viewers': n, 'seq': n}
 On the local network these need ?code=<access code> when the code is on; requests from this computer never do.
 Nothing can be sent to the app through it.
@@ -99,6 +101,7 @@ class ShareServer(CaptionSink):
         self.lan = share_cfg.lan
         self.port = share_cfg.port
         self.viewers = 0
+        self.translating = False  # set by the app: the page offers the translation layouts
         self._cond = threading.Condition()
         self._closing = False
         self._session_id = 0
@@ -110,6 +113,8 @@ class ShareServer(CaptionSink):
         self._seq = 0
         self._partial = ''
         self._partial_ver = 0
+        self._trans = {}  # line id -> translation of the current session
+        self._tpartial = {'id': 0, 'text': ''}
         with open(os.path.join(WEB_DIR, 'index.html'), 'rb') as f:
             self.page = f.read()
         handler = type('Handler', (_Handler,), {'share': self})
@@ -125,11 +130,16 @@ class ShareServer(CaptionSink):
             if kind == 'partial':
                 self._partial = event['text']
                 self._partial_ver += 1
+            elif kind == 'tpartial':
+                self._tpartial = {'id': event['id'], 'text': event['text']}
+                self._partial_ver += 1  # goes out with the grey text, at most every partial interval
             else:
                 if kind == 'session' and event['state'] == 'started':  # a new session: viewers start afresh
                     self._session_id += 1
                     self._log, self._text, self._lines = [], [], []
                     self._chars = 0
+                    self._trans = {}
+                    self._tpartial = {'id': 0, 'text': ''}
                     self._partial = ''
                     self._partial_ver += 1
                 if kind == 'session':
@@ -139,6 +149,10 @@ class ShareServer(CaptionSink):
                     self._chars += len(event['text'])
                 elif kind == 'line':
                     self._lines.append(event)
+                elif kind == 'translation':
+                    self._trans[event['id']] = event['text']
+                elif kind == 'layout':
+                    self.translating = event['translating']
                 self._log.append(event)
                 self._seq = event['seq']
             self._cond.notify_all()
@@ -178,7 +192,16 @@ class ShareServer(CaptionSink):
     def get_transcript(self):
         with self._cond:
             return {'session': self._session, 'text': ''.join(self._text), 'partial': self._partial,
-                    'lines': [{k: e[k] for k in ('text', 't0', 't1', 'seq')} for e in self._lines]}
+                    'layout': self.get_layout(), 'lines': self._get_lines()}
+
+    def _get_lines(self):
+        """Return the finished lines with their translations (lock held)."""
+        return [{'id': e['id'], 'text': e['text'], 't0': e['t0'], 't1': e['t1'], 'seq': e['seq'],
+                 'translation': self._trans.get(e['id'])} for e in self._lines]
+
+    def get_layout(self):
+        """Return the layout the page starts with: the configured one while translation is on, else 'original'."""
+        return self.cfg.layout if self.translating else 'original'
 
     def get_state(self):
         with self._cond:
@@ -210,7 +233,11 @@ class ShareServer(CaptionSink):
                 st.sid, st.pos = self._session_id, len(self._log)
                 st.partial_ver, st.t_partial = self._partial_ver, time.monotonic()
                 snap = {'type': 'snapshot', 'session': self._session, 'text': ''.join(self._text),
-                        'partial': self._partial if send_partial else '', 'seq': self._seq}
+                        'partial': self._partial if send_partial else '', 'seq': self._seq,
+                        'lines': [{'id': e['id'], 'text': e['text'], 'translation': self._trans.get(e['id'])}
+                                  for e in self._lines],
+                        'tpartial': self._tpartial if send_partial else {'id': 0, 'text': ''},
+                        'layout': self.get_layout(), 'translating': self.translating}
                 return [format_event('snapshot', snap, f'{st.sid}-{self._seq}')]
             partial_due = send_partial and st.partial_ver != self._partial_ver
             interval = max(0.1, self.cfg.partial_interval_s)
@@ -219,6 +246,7 @@ class ShareServer(CaptionSink):
                 st.pos = len(self._log)
                 if partial_due:  # with new final text the grey tail goes at once, or the two would overlap
                     chunks.append(format_event('partial', {'type': 'partial', 'text': self._partial}))
+                    chunks.append(format_event('tpartial', {'type': 'tpartial', **self._tpartial}))
                     st.partial_ver, st.t_partial = self._partial_ver, time.monotonic()
                 return chunks
             timeout = max(0.01, interval - (time.monotonic() - st.t_partial)) if partial_due else PING_S
